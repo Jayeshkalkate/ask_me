@@ -9,6 +9,8 @@ urlpatterns = [
     path("", views.homepage, name="index"),
     path("upload/", views.upload_document, name="upload"),
     path("document/<int:pk>/", views.document_detail, name="document_detail"),
+    path("document/<int:pk>/status/", views.document_processing_status, name="document_processing_status"),
+    path("document/<int:pk>/export.pdf", views.export_document_pdf, name="export_document_pdf"),
     path("document/<int:pk>/edit/", views.edit_document, name="edit_document"),
     path(
         "document/<int:pk>/reprocess/",
@@ -22,6 +24,7 @@ urlpatterns = [
         "documents/search/", views.search_document_field, name="search_document_field"
     ),
     path("documents/export/", views.export_documents, name="export_documents"),
+    path("privacy/delete-my-data/", views.delete_my_data, name="delete_my_data"),
 
     # Shareable, expiring document links
     path("document/<int:pk>/share/", views.create_share_link, name="manage_share_links"),

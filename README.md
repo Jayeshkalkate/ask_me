@@ -50,11 +50,11 @@ synced documents stay searchable with no network at all.
 | Document AI | Google Gemini (`gemini-flash-latest`, free tier) via direct REST calls |
 | Fuzzy search | rapidfuzz |
 | File storage | Cloudinary (persists uploads across deploys — Render's free plan has no persistent disk) |
-| Background processing | Python `threading` (Celery is scaffolded in settings but currently disabled — see [Known limitations](#known-limitations)) |
+| Background processing | Celery worker + Redis broker/backend; Celery Beat for daily expiry reminders |
 | Frontend | Django templates, Tailwind CSS, vanilla JS |
 | Offline / PWA | Service worker + IndexedDB (`static/js/db.js`, `offline-processor.js`, `pwa.js`) |
 | Static files | WhiteNoise |
-| Deployment | Render.com (`render.yaml`, native Python buildpack — no Dockerfile) |
+| Deployment | Render.com (`render.yaml`), Docker + Docker Compose, GitHub Actions CI |
 
 > **Note on OCR:** this project used to run Tesseract + OpenCV locally
 > (`core/ocr_utils.py` still contains that pipeline). It's currently disabled
@@ -87,7 +87,9 @@ synced documents stay searchable with no network at all.
 
 - Python 3.10+ (Render deploys on 3.13.2 — see `runtime.txt`)
 - PostgreSQL (optional locally — SQLite is used automatically if
-  `DATABASE_URL` isn't set)
+  `DATABASE_URL` isn't set); use PostgreSQL with the `vector` extension for
+  indexed pgvector retrieval
+- Redis (required for Celery background tasks)
 - A free [Google AI Studio](https://aistudio.google.com/apikey) API key
   (for document extraction and chat)
 - A free [Cloudinary](https://cloudinary.com) account (for persistent file
@@ -130,11 +132,19 @@ synced documents stay searchable with no network at all.
    python manage.py collectstatic --noinput
    ```
 
-7. Run the dev server:
+7. Start Redis in another terminal, then start a Celery worker and Beat:
+   ```bash
+   celery -A ask_me worker --loglevel=INFO
+   celery -A ask_me beat --loglevel=INFO
+   ```
+8. Run the dev server:
    ```bash
    python manage.py runserver
    ```
    Visit `http://127.0.0.1:8000`.
+
+For a complete local stack (PostgreSQL + Redis + web + worker + Beat), use:
+`docker compose up --build` after copying `.env.example` to `.env`.
 
 ## Environment variables
 
@@ -151,10 +161,40 @@ chat, email, and persistent storage won't work without their respective keys.
 | `CSRF_TRUSTED_ORIGINS` | Production | Comma-separated origins, each including `https://`. |
 | `TIME_ZONE` | No | Defaults to `Asia/Kolkata`. |
 | `DATABASE_URL` | No (SQLite fallback) | Postgres connection string. |
+| `REDIS_URL` | **Yes for async processing** | Celery broker/backend URL. Use `redis://` locally or a TLS `rediss://` URL for a managed Redis provider. |
+| `GEMINI_EMBEDDING_MODEL` | No | Defaults to `gemini-embedding-2`; used with the same Gemini API key for semantic search. |
+| `GEMINI_EMBEDDING_VERSION` | No | Version tag for model plus chunk/prompt format; bump it when those change, then run `python manage.py reindex_embeddings`. |
+| `REDACT_BEFORE_AI` | No | Defaults to `True`; masks common identifiers before chat and embedding calls. It does not redact original uploaded images before first extraction. |
+
 | `GEMINI_API_KEY` | **Yes** | Powers document extraction (`core/ai_extract.py`) and AI chat (`core/ai_chat.py`). Free, no card required, from [aistudio.google.com/apikey](https://aistudio.google.com/apikey). |
 | `CLOUDINARY_URL` | Production | Persistent file storage. Without this, uploaded files are written to local disk and **will be lost** on the next deploy/restart on Render's free tier. Get it from your Cloudinary dashboard → API Environment variable. |
 | `DOCUMENT_ENCRYPTION_KEY` | No | Encrypts extracted document data at rest. Generate with `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`. Leave blank in dev. **Losing this key permanently locks you out of already-encrypted rows** — store it like a password, never in source control. |
 | `EMAIL_HOST_USER` / `EMAIL_HOST_PASSWORD` | No | Gmail SMTP + App Password, used for password-reset emails. |
+
+## Celery, Redis, RAG and privacy
+
+Uploads are queued with `core.tasks.process_document_task`; the web request only
+saves the file and returns. The worker updates persistent status/progress fields.
+Celery Beat runs the idempotent passport/driving-licence expiry reminder task at
+08:30 Asia/Kolkata. See [docs/CELERY_DEPLOYMENT.md](docs/CELERY_DEPLOYMENT.md)
+for local Docker and Render worker/Beat setup.
+
+Gemini embeddings have an encrypted JSON copy. When PostgreSQL permits
+`CREATE EXTENSION vector`, migration `0004` also adds a 768-dimensional native
+pgvector column and HNSW cosine index (the numeric vector column is not field-
+encrypted); otherwise semantic retrieval falls back to a portable per-user
+cosine scan. Embeddings are generated from redacted field text by default. Chat answers include source links labelled with
+document, field and page.
+
+The redaction switch is enabled by default before chat and embedding calls, but
+it cannot automatically redact the original image/PDF before the initial Gemini
+extraction call. Upload screens request acknowledgement and advise users to mask
+source documents manually if they do not want those identifiers processed.
+
+Run a labelled extraction benchmark with:
+`python manage.py evaluate_extraction path/to/labels.jsonl --output report.json`
+See `evaluation/README.md`; never report an accuracy percentage from the
+placeholder dataset. Account deletion is available from the Privacy Policy page.
 
 ## Deployment (Render)
 
@@ -167,10 +207,13 @@ startCommand: python manage.py migrate --noinput && gunicorn ask_me.wsgi:applica
 ```
 
 `SECRET_KEY`, `DEBUG`, `ALLOWED_HOSTS`, and `TIME_ZONE` are set directly in
-`render.yaml`. You must set the rest — `DATABASE_URL`, `GEMINI_API_KEY`,
-`CLOUDINARY_URL`, `DOCUMENT_ENCRYPTION_KEY`, `CSRF_TRUSTED_ORIGINS`,
-`EMAIL_HOST_USER`/`EMAIL_HOST_PASSWORD` — in the Render dashboard's
-Environment tab, not in the YAML file.
+`render.yaml`. Set `DATABASE_URL`, `GEMINI_API_KEY`, `CLOUDINARY_URL`,
+`DOCUMENT_ENCRYPTION_KEY`, `REDIS_URL`, `CSRF_TRUSTED_ORIGINS`, and optional
+email-provider credentials in the Render dashboard. You must also create a
+background worker and a separate Beat process (see `docs/CELERY_DEPLOYMENT.md`).
+A web service without a worker will leave documents queued; a web service without
+Beat will not send scheduled expiry reminders. Render background compute may
+have a cost.
 
 **Don't skip `CLOUDINARY_URL` in production.** Render's free plan wipes local
 disk on every deploy and restart; without Cloudinary configured, every
@@ -191,9 +234,13 @@ chatbot/ask_me/
 │   ├── field_lookup.py #   Deterministic "exact field value" resolver for chat
 │   ├── ocr_utils.py    #   Legacy Tesseract/OpenCV pipeline (disabled by default)
 │   ├── crypto_fields.py#   Optional at-rest encryption for extracted data
-│   ├── views.py        #   Upload, document detail/edit/reprocess, chat API, sharing
-│   ├── views_offline.py#   Sync endpoint for documents queued while offline
-│   └── tasks.py         #   Background extraction (thread-based)
+│   ├── views.py        #   Upload, status, export, privacy and chat API
+│   ├── views_offline.py#   Offline sync and asynchronous upload API
+│   ├── tasks.py        #   Celery extraction, indexing and expiry reminders
+│   ├── embeddings.py   #   Chunking, Gemini embeddings and pgvector retrieval
+│   ├── confidence.py   #   Per-field evidence scoring and review flags
+│   ├── privacy.py      #   Sensitive identifier redaction before model calls
+│   └── evaluation.py   #   Labelled extraction metric calculations
 ├── static/js/
 │   ├── db.js            #   IndexedDB wrapper
 │   ├── offline-processor.js  # Queues/syncs documents saved while offline
@@ -206,11 +253,21 @@ chatbot/ask_me/
 
 ## Known limitations
 
-- **Background processing uses a plain Python thread**, not a real task
-  queue. Celery/Redis config is scaffolded in `settings.py` but commented
-  out. This is fine for light traffic, but if the gunicorn worker restarts
-  mid-extraction, that document is left stuck as unprocessed. Worth moving
-  to Celery + Redis (or Render's own background workers) if usage grows.
+- **Celery needs separate infrastructure.** The web process queues tasks but
+  cannot execute them by itself. Set `REDIS_URL`, run at least one Celery
+  worker, and run one Beat process for expiry reminders. See
+  `docs/CELERY_DEPLOYMENT.md`. Documents remain queued if the worker is offline.
+- **Field evidence scores are heuristic review signals**, based on source-text
+  overlap and missing values. They are not calibrated model probabilities and
+  must not be interpreted as a guaranteed correctness likelihood.
+- **pgvector is optional.** If the database cannot enable the `vector` extension,
+  semantic search uses encrypted JSON embeddings and a user-scoped cosine scan.
+- **Extraction accuracy is not prefilled.** It must be measured using a manually
+  labelled dataset per document type with `evaluate_extraction`; the template
+  dataset is not a benchmark and must not be reported as an accuracy score.
+- **Initial image extraction uses Gemini.** The app asks users to acknowledge
+  that original files are sent to Gemini. Default redaction applies to later
+  chat and embedding text; it does not automatically redact uploaded images.
 - **Local OCR (Tesseract) is disabled.** All extraction depends on Gemini's
   free tier being reachable; if Google's API has an outage, uploads still
   succeed but structured fields won't populate until you reprocess.
@@ -270,3 +327,27 @@ logo — that's why the home-screen icon used to show "AM".)
 ## License
 
 NA
+
+The local Compose PostgreSQL service uses `pgvector/pgvector:pg16-bookworm` so the vector extension is available for local RAG testing. Hosted databases must expose the `vector` extension to use native pgvector retrieval.
+
+### Optional local OCR on Windows
+
+The Python package `pytesseract` is installed from `requirements.txt`, but it is
+only a wrapper: the Tesseract OCR executable must also be installed separately.
+Install the Windows Tesseract build, then either add its install directory to
+PATH or set this in `.env` (adjust the path if you chose a different folder):
+
+```env
+PYTESSERACT_CMD=C:/Program Files/Tesseract-OCR/tesseract.exe
+```
+
+Restart the terminal after changing PATH, activate the project virtual
+environment, and run `python -m pip install -r requirements.txt`. Verify the
+executable with `tesseract --version`. For the Marathi language pack, ensure
+`mar.traineddata` is installed in Tesseract's `tessdata` folder. The Dockerfile
+installs English and Marathi Tesseract data plus Poppler for PDF conversion.
+
+This OCR warning is separate from Django's model index system check. The
+`DocumentChunk` index is named `core_chunk_doc_idx` (under Django's 30-character
+limit); migration `0005_rename_documentchunk_index` safely renames the index
+created by migration 0004.

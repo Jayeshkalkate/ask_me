@@ -1,0 +1,16 @@
+.env
+.env.*
+!.env.example
+.git
+.gitignore
+__pycache__
+*.py[cod]
+*.sqlite3
+media
+staticfiles
+logs
+.venv
+venv
+node_modules
+coverage
+htmlcov

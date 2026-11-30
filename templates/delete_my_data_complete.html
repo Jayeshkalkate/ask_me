@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block content %}
+{% if storage_cleanup_failed %}
+<div class="max-w-2xl mx-auto px-4 pt-8">
+  <div class="rounded-xl border border-amber-300 bg-amber-50 dark:bg-amber-950/30 dark:border-amber-800 p-4 text-amber-900 dark:text-amber-100" role="alert">
+    <strong>Account data was deleted, but file storage needs attention.</strong>
+    One or more original file objects could not be removed because the storage provider returned an error. Please contact support so the remaining file can be checked and removed.
+  </div>
+</div>
+{% endif %}
+<section class="max-w-2xl mx-auto px-4 py-16 text-center">
+  <div class="mx-auto mb-5 h-16 w-16 rounded-full bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-200 grid place-items-center text-3xl">✓</div>
+  <h1 class="text-3xl font-bold text-slate-900 dark:text-white">Your account deletion request is complete</h1>
+  <p class="mt-3 text-slate-600 dark:text-slate-300">Your Ask Me account and linked server-side records have been deleted. Clear offline browser storage on every device where you used Ask Me to remove local cached copies.</p>
+  <a href="{% url 'account:login' %}" class="inline-flex mt-7 rounded-xl bg-blue-600 hover:bg-blue-700 text-white px-5 py-3 font-semibold">Return to sign in</a>
+</section>
+<script>
+(async function clearAskMeLocalCopies(){
+  try {
+    await new Promise(resolve => {
+      const req = indexedDB.deleteDatabase('ask_me_db');
+      req.onsuccess = req.onerror = req.onblocked = resolve;
+    });
+    if ('caches' in window) {
+      const names = await caches.keys();
+      await Promise.all(names.filter(name => name.toLowerCase().includes('ask')).map(name => caches.delete(name)));
+    }
+    // Remove only Ask Me preferences; preserve unrelated site storage.
+    localStorage.removeItem('ask_me_theme');
+    localStorage.removeItem('desktopMode');
+    if ('serviceWorker' in navigator) {
+      const registrations = await navigator.serviceWorker.getRegistrations();
+      await Promise.all(registrations.filter(registration => {
+        const scriptUrl = registration.active && new URL(registration.active.scriptURL);
+        return scriptUrl && scriptUrl.origin === window.location.origin && scriptUrl.pathname === '/sw.js';
+      }).map(registration => registration.unregister()));
+    }
+  } catch (error) { console.warn('Could not clear all browser cache entries automatically.', error); }
+})();
+</script>
+{% endblock %}

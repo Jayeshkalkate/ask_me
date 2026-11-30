@@ -25,6 +25,50 @@
             </div>
         </div>
 
+        {% if not document.processed and document.processing_status != "failed" %}
+        <section id="processingPanel" class="mb-6 rounded-2xl border border-blue-200 dark:border-blue-900 bg-blue-50 dark:bg-blue-950/30 p-5" data-status-url="{% url 'core:document_processing_status' document.pk %}" aria-live="polite">
+            <div class="flex items-center gap-3 mb-3">
+                <span class="h-10 w-10 rounded-full bg-white dark:bg-blue-900/40 flex items-center justify-center text-blue-700 dark:text-blue-200 animate-spin-slow">✦</span>
+                <div class="min-w-0 flex-1">
+                    <h2 class="font-bold text-slate-900 dark:text-slate-100">Your document is being processed</h2>
+                    <p id="processingMessage" class="text-sm text-slate-600 dark:text-slate-300">{{ document.processing_message|default:"Waiting for a worker" }}</p>
+                </div>
+                <span id="processingPercent" class="text-sm font-bold text-blue-700 dark:text-blue-200">{{ document.processing_progress }}%</span>
+            </div>
+            <div class="h-3 overflow-hidden rounded-full bg-blue-100 dark:bg-slate-800" role="progressbar" aria-label="Document processing progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ document.processing_progress }}" id="processingProgressBar">
+                <div id="processingProgressFill" class="h-full rounded-full bg-gradient-to-r from-blue-600 to-cyan-500 transition-all duration-500" style="width: {{ document.processing_progress }}%"></div>
+            </div>
+            <p class="mt-2 text-xs text-slate-500 dark:text-slate-400">You can leave this page. The result will be saved in your document library.</p>
+        </section>
+        {% elif document.processing_status == "failed" %}
+        <section class="mb-6 rounded-2xl border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/30 p-4" role="alert">
+            <h2 class="font-bold text-red-800 dark:text-red-200">Processing could not be completed</h2>
+            <p class="text-sm text-red-700 dark:text-red-300">{{ document.error_message|default:document.processing_message }}</p>
+            <p class="text-xs mt-2 text-red-700 dark:text-red-300">Check that the Celery worker and Redis service are running, then try Reprocess.</p>
+        </section>
+        {% endif %}
+
+        {% if expiry_alerts %}
+        <section class="mb-6 rounded-2xl border border-orange-200 dark:border-orange-900 bg-orange-50 dark:bg-orange-950/25 p-4" role="status">
+            <h2 class="font-bold text-orange-900 dark:text-orange-100">Document expiry reminder</h2>
+            <p class="text-sm text-orange-800 dark:text-orange-200 mt-1">Please check renewal requirements with the issuing authority.</p>
+            <ul class="mt-2 space-y-1 text-sm text-orange-900 dark:text-orange-100">
+                {% for alert in expiry_alerts %}
+                <li><strong>{{ alert.field }}:</strong> {{ alert.date|date:"d M Y" }} — {% if alert.days_left < 0 %}expired {{ alert.days_left|stringformat:"d"|slice:"1:" }} day(s) ago{% elif alert.days_left == 0 %}expires today{% else %}{{ alert.days_left }} day(s) remaining{% endif %}</li>
+                {% endfor %}
+            </ul>
+            <p class="mt-2 text-xs text-orange-800 dark:text-orange-200">Email reminders are scheduled for 30, 7 and 1 day before expiry when an email address and Celery Beat are configured.</p>
+        </section>
+        {% endif %}
+
+        {% if needs_review %}
+        <section class="mb-6 rounded-2xl border border-amber-200 dark:border-amber-900 bg-amber-50 dark:bg-amber-950/25 p-4" role="status">
+            <h2 class="font-bold text-amber-900 dark:text-amber-100">Please review the extracted fields</h2>
+            <p class="text-sm text-amber-800 dark:text-amber-200">Confidence values are evidence-based estimates, not guaranteed probabilities. Check names, numbers and dates against the original document.</p>
+            {% if review_reasons %}<ul class="mt-2 list-disc list-inside text-sm text-amber-800 dark:text-amber-200">{% for reason in review_reasons %}<li>{{ reason }}</li>{% endfor %}</ul>{% endif %}
+        </section>
+        {% endif %}
+
         <!-- ============================================================ -->
         <!-- META INFO -->
         <!-- ============================================================ -->
@@ -114,7 +158,10 @@
                     {% for field in page.fields %}
                     <div class="flex justify-between items-start p-3 rounded-lg bg-[#F8F9FA] dark:bg-[#121212] border border-[#E9ECEF] dark:border-[#2A2A2A] hover:shadow-sm transition-all duration-200">
                         <span class="font-semibold text-[14px] text-[#212529] dark:text-[#E0E0E0]">{{ field.0|title }}:</span>
-                        <span class="text-[14px] text-[#121416] dark:text-[#F8F9FA] text-right font-medium break-all">{{ field.1 }}</span>
+                        <span class="text-[14px] text-[#121416] dark:text-[#F8F9FA] text-right font-medium break-all">
+                            {{ field.1 }}
+                            {% if field.2 %}<small class="ml-2 inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold {% if field.2 >= 75 %}bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200{% else %}bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200{% endif %}">Evidence {{ field.2 }}%</small>{% endif %}
+                        </span>
                     </div>
                     {% endfor %}
                 </div>
@@ -156,6 +203,7 @@
         <!-- ACTION BUTTONS -->
         <!-- ============================================================ -->
         <div class="flex flex-col md:flex-row gap-4 justify-center mt-8 pt-6 border-t border-[#E9ECEF] dark:border-[#2A2A2A] transition-colors duration-300">
+            <a href="{% url 'core:export_document_pdf' document.pk %}" class="flex-1 text-center px-6 py-3 bg-slate-700 hover:bg-slate-800 text-white rounded-xl font-semibold transition-all duration-200 shadow-md hover:shadow-lg active:scale-95">📄 Export PDF</a>
             <a href="{% url 'core:edit_document' document.pk %}" 
                class="flex-1 text-center px-6 py-3 bg-[#F9AB00] hover:bg-[#E09B00] text-white rounded-xl font-semibold transition-all duration-200 shadow-md hover:shadow-lg active:scale-95">
                 ✏️ Edit Document Data
@@ -196,6 +244,38 @@
 </main>
 
 <script>
+    (function () {
+        const panel = document.getElementById("processingPanel");
+        if (!panel) return;
+        const url = panel.dataset.statusUrl;
+        const fill = document.getElementById("processingProgressFill");
+        const percent = document.getElementById("processingPercent");
+        const message = document.getElementById("processingMessage");
+        const bar = document.getElementById("processingProgressBar");
+        let stopped = false;
+        async function pollStatus() {
+            if (stopped) return;
+            try {
+                const response = await fetch(url, { credentials: "same-origin", headers: { "Accept": "application/json" } });
+                if (!response.ok) throw new Error("Could not read processing status");
+                const data = await response.json();
+                const value = Math.max(0, Math.min(100, Number(data.progress || 0)));
+                if (fill) fill.style.width = value + "%";
+                if (percent) percent.textContent = value + "%";
+                if (message) message.textContent = data.message || "Processing document";
+                if (bar) bar.setAttribute("aria-valuenow", String(value));
+                if (data.status === "completed" || data.status === "failed") {
+                    stopped = true;
+                    window.location.reload();
+                    return;
+                }
+            } catch (error) { console.warn("Document status polling:", error); }
+            window.setTimeout(pollStatus, 1800);
+        }
+        window.setTimeout(pollStatus, 900);
+        window.addEventListener("beforeunload", () => { stopped = true; });
+    })();
+
     function toggleRawText() {
         const container = document.getElementById("rawTextContainer");
         if (container) {

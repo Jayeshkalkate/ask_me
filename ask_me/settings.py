@@ -12,6 +12,9 @@ from dotenv import load_dotenv
 BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / ".env")
 
+# Optional Tesseract executable path (Windows users can set the full .exe path).
+PYTESSERACT_CMD = os.getenv("PYTESSERACT_CMD", "").strip()
+
 
 # --------------------
 # ENV VAR HELPERS
@@ -318,16 +321,44 @@ OFFLINE_MODE_ENABLED = True
 OFFLINE_STORAGE_TYPE = 'indexeddb'
 
 # --------------------
-# CELERY CONFIGURATION (TEMPORARILY DISABLED)
+# CELERY + REDIS
 # --------------------
-# CELERY_BROKER_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
-# CELERY_RESULT_BACKEND = os.getenv("REDIS_URL", "redis://localhost:6379/0")
-# CELERY_ACCEPT_CONTENT = ["application/json"]
-# CELERY_TASK_SERIALIZER = "json"
-# CELERY_RESULT_SERIALIZER = "json"
-# CELERY_TIMEZONE = TIME_ZONE
-# CELERY_TASK_TRACK_STARTED = True
-# CELERY_TASK_TIME_LIMIT = 30 * 60
+# Set REDIS_URL to a Redis-compatible broker (local Docker, Upstash, etc.).
+# Document state is persisted in PostgreSQL; Redis is the task transport.
+REDIS_URL = env_str("REDIS_URL", "redis://localhost:6379/0")
+CELERY_BROKER_URL = REDIS_URL
+CELERY_RESULT_BACKEND = REDIS_URL
+CELERY_ACCEPT_CONTENT = ["json"]
+CELERY_TASK_SERIALIZER = "json"
+CELERY_RESULT_SERIALIZER = "json"
+CELERY_TIMEZONE = env_str("TIME_ZONE", "Asia/Kolkata")
+CELERY_TASK_TRACK_STARTED = True
+CELERY_TASK_TIME_LIMIT = 30 * 60
+CELERY_TASK_SOFT_TIME_LIMIT = 27 * 60
+CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = True
+CELERY_TASK_ACKS_LATE = True
+CELERY_TASK_REJECT_ON_WORKER_LOST = True
+CELERY_WORKER_PREFETCH_MULTIPLIER = 1
+CELERY_BROKER_TRANSPORT_OPTIONS = {"visibility_timeout": 3600}
+CELERY_RESULT_EXPIRES = 3600
+from celery.schedules import crontab
+CELERY_BEAT_SCHEDULE = {
+    "daily-document-expiry-reminders": {
+        "task": "core.tasks.send_expiry_reminders",
+        "schedule": crontab(hour=8, minute=30),
+    },
+}
+
+# Gemini embeddings enable semantic retrieval. The app remains usable without
+# this optional API path; exact-field and lexical search continue to work.
+GEMINI_EMBEDDING_MODEL = env_str("GEMINI_EMBEDDING_MODEL", "gemini-embedding-2")
+# Bump this tag whenever the embedding prompt/chunk format changes. Retrieval
+# compares only vectors written under the same version; old vectors are not
+# accidentally compared with a new query embedding space.
+GEMINI_EMBEDDING_VERSION = env_str(
+    "GEMINI_EMBEDDING_VERSION", f"{GEMINI_EMBEDDING_MODEL}:ask-me-rag-v2"
+)
+REDACT_BEFORE_AI = env_bool("REDACT_BEFORE_AI", True)
 
 # --------------------
 # THIRD-PARTY / AI SERVICES

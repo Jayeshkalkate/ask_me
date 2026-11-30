@@ -472,9 +472,36 @@
     .toast-warning { background: var(--accent-orange); }
     .toast-info { background: var(--accent-blue); }
     @media (max-width: 480px) { .toast { font-size: 13px; padding: 10px 16px; } .toast-container { bottom: 70px; } }
+
+    /* Shared branded page loader and motion polish */
+    .askme-loader { position: fixed; inset: 0; z-index: 20000; display: grid; place-items: center; background: rgba(248,250,252,.94); backdrop-filter: blur(8px); opacity: 0; visibility: hidden; pointer-events: none; transition: opacity .22s ease, visibility .22s ease; }
+    .dark-mode .askme-loader { background: rgba(10,16,28,.94); }
+    .askme-loader.is-visible { opacity: 1; visibility: visible; pointer-events: auto; }
+    .askme-loader-card { display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 28px 34px; border: 1px solid var(--border-soft); border-radius: 24px; background: var(--bg-card); box-shadow: var(--shadow-card); animation: loader-rise .35s ease both; }
+    .askme-loader-mark { display: grid; place-items: center; width: 58px; height: 58px; border-radius: 18px; background: linear-gradient(135deg,#2457A6,#16A6A0); color: white; font-size: 27px; font-weight: 800; box-shadow: 0 10px 30px rgba(36,87,166,.24); }
+    .askme-loader-ring { width: 28px; height: 28px; border: 3px solid rgba(36,87,166,.18); border-top-color: #2457A6; border-radius: 50%; animation: askme-spin .8s linear infinite; }
+    .askme-loader-text { color: var(--text-primary); font-size: 13px; font-weight: 600; letter-spacing: .02em; }
+    .page-progress { position: fixed; z-index: 19999; inset: 0 auto auto 0; height: 3px; width: 0; opacity: 0; background: linear-gradient(90deg,#2457A6,#16A6A0,#76B7E5); transition: width .25s ease, opacity .2s ease; }
+    .page-progress.is-active { opacity: 1; width: 75%; animation: progress-glide 1.1s ease-in-out infinite alternate; }
+    @keyframes askme-spin { to { transform: rotate(360deg); } }
+    @keyframes loader-rise { from { transform: translateY(12px) scale(.98); opacity: 0; } to { transform: translateY(0) scale(1); opacity: 1; } }
+    @keyframes progress-glide { from { width: 18%; } to { width: 88%; } }
+    @keyframes askme-card-enter { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: translateY(0); } }
+    .motion-card { animation: askme-card-enter .45s ease both; }
+    .motion-card:hover { transform: translateY(-3px); box-shadow: var(--shadow-card); }
+    @media (prefers-reduced-motion: reduce) { .askme-loader-ring, .askme-loader-card, .page-progress.is-active, .motion-card { animation: none !important; } *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; } }
+
   </style>
 </head>
 <body class="bg-light-bg dark:bg-dark-bg text-light-text dark:text-dark-text transition-colors duration-300">
+  <div class="page-progress" id="pageProgress" aria-hidden="true"></div>
+  <div class="askme-loader" id="globalPageLoader" aria-hidden="true">
+    <div class="askme-loader-card" role="status" aria-live="polite">
+      <div class="askme-loader-mark">A</div>
+      <div class="askme-loader-ring"></div>
+      <p class="askme-loader-text">Preparing your secure workspace…</p>
+    </div>
+  </div>
 
   <!-- ===== SKIP LINK ===== -->
   <a href="#main-content" class="sr-only focus:not-sr-only focus:absolute focus:top-4 focus:left-4 focus:z-[10000] focus:p-4 focus:bg-white focus:text-black focus:rounded-lg focus:shadow-lg focus:outline-none">Skip to main content</a>
@@ -611,6 +638,7 @@
       <div class="flex flex-col md:flex-row justify-center items-center gap-4">
         <div class="flex items-center gap-4 text-sm text-light-secondary dark:text-dark-secondary">
           <span>© 2026 ASK ME. All rights reserved</span>
+          <a href="{% url 'privacy_policy' %}" class="hover:text-accent-blue transition-colors">Privacy &amp; data controls</a>
           <div class="flex gap-3 text-lg">
             <a href="#" target="_blank" rel="noopener noreferrer" class="text-light-muted dark:text-dark-muted hover:text-accent-blue dark:hover:text-accent-blue transition" aria-label="Portfolio"><i class="fas fa-globe"></i></a>
             <a href="#" target="_blank" rel="noopener noreferrer" class="text-light-muted dark:text-dark-muted hover:text-accent-blue dark:hover:text-accent-blue transition" aria-label="LinkedIn"><i class="fab fa-linkedin-in"></i></a>
@@ -733,6 +761,48 @@
       window.addEventListener('online', updateOnlineStatus); window.addEventListener('offline', updateOnlineStatus);
       updateOnlineStatus();
       setInterval(updateOnlineStatus, 5000);
+    })();
+  </script>
+
+  <!-- Global navigation/form loader -->
+  <script>
+    (function () {
+      const loader = document.getElementById('globalPageLoader');
+      const progress = document.getElementById('pageProgress');
+      let showTimer = null;
+      let hideTimer = null;
+      function show() {
+        if (showTimer) clearTimeout(showTimer);
+        if (hideTimer) clearTimeout(hideTimer);
+        showTimer = setTimeout(function () {
+          if (loader) { loader.classList.add('is-visible'); loader.setAttribute('aria-hidden', 'false'); }
+          if (progress) progress.classList.add('is-active');
+          // A stuck navigation must not leave an invisible blocker over the page.
+          hideTimer = setTimeout(hide, 15000);
+        }, 140);
+      }
+      function hide() {
+        if (showTimer) clearTimeout(showTimer);
+        if (hideTimer) clearTimeout(hideTimer);
+        hideTimer = null;
+        if (loader) { loader.classList.remove('is-visible'); loader.setAttribute('aria-hidden', 'true'); }
+        if (progress) progress.classList.remove('is-active');
+      }
+      document.querySelectorAll('form:not([data-no-loader])').forEach(function (form) {
+        form.addEventListener('submit', function (event) { if (!event.defaultPrevented && form.checkValidity()) show(); });
+      });
+      document.addEventListener('click', function (event) {
+        const anchor = event.target.closest('a[href]');
+        if (!anchor || event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        if (anchor.target === '_blank' || anchor.hasAttribute('download') || anchor.dataset.noLoader !== undefined) return;
+        const url = new URL(anchor.href, window.location.href);
+        if (url.origin === window.location.origin && url.pathname !== window.location.pathname && !url.hash) show();
+      });
+      window.addEventListener('pageshow', hide);
+      window.addEventListener('load', hide);
+      window.addEventListener('beforeunload', function () { show(); });
+      // The initial page starts hidden; each show() call installs its own fail-safe timeout.
+      hide();
     })();
   </script>
 

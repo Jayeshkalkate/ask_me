@@ -1,7 +1,5 @@
 import json
 import logging
-import tempfile
-import threading
 import uuid
 import base64
 import os
@@ -10,12 +8,13 @@ import io
 from datetime import timedelta
 from typing import Dict, List, Any, Optional
 
-# Celery is temporarily disabled - using threading fallback
-# from .tasks import process_document_in_background
 
 from django.shortcuts import render, redirect, get_object_or_404
 from django.contrib.auth.decorators import login_required
+from django.contrib.auth import logout
+from django.conf import settings
 from django.core.exceptions import ValidationError
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.http import JsonResponse, HttpResponseRedirect, Http404
 from django.views.decorators.csrf import csrf_exempt, csrf_protect, ensure_csrf_cookie
 from django.contrib import messages
@@ -40,7 +39,6 @@ from .models import (
 from .forms import DocumentEditForm
 from .ai_utils import detect_document_type, extract_structured_data, generic_extraction
 from . import ai_chat
-from .ai_extract import extract_document_ai
 from .field_lookup import get_exact_field_answer
 from .ocr_utils import (
     batch_process_documents,
@@ -120,16 +118,6 @@ def document_library(request):
     return render(request, "document_library.html", context)
 
 
-def _process_document_thread(doc_id: int) -> None:
-    """Thread-based background worker for OCR processing (fallback when Celery is disabled)."""
-    try:
-        # Import the processing function from tasks
-        from .tasks import process_document_in_background
-        process_document_in_background(doc_id)
-    except Exception as e:
-        logger.exception(f"Thread processing failed for doc {doc_id}")
-
-
 # ============================================================
 #  UPLOAD DOCUMENT
 # ============================================================
@@ -137,6 +125,9 @@ def _process_document_thread(doc_id: int) -> None:
 def upload_document(request):
     """Handle single document upload with background processing."""
     if request.method == "POST":
+        if request.POST.get("confirm_ai_processing") != "1":
+            messages.error(request, "Please review and accept the AI processing notice before uploading.")
+            return redirect("core:upload")
         uploaded_file = request.FILES.get("file")
         if not uploaded_file:
             messages.error(request, "No file uploaded.")
@@ -162,19 +153,22 @@ def upload_document(request):
             file=uploaded_file,
             doc_type=doc_type,
             processed=False,
+            processing_status="queued",
+            processing_progress=0,
+            processing_message="Waiting for a document worker",
         )
-
-        # Use threading instead of Celery (Celery is temporarily disabled)
-        thread = threading.Thread(target=_process_document_thread, args=(document.id,))
-        thread.daemon = True
-        thread.start()
-
-        messages.success(
-            request,
-            "✅ File uploaded. Processing will complete shortly. "
-            "You can check the status in the library."
-        )
-        return redirect("core:document_library")
+        try:
+            from .tasks import enqueue_document_processing
+            enqueue_document_processing(document)
+            messages.success(request, "Your document was uploaded and added to the secure processing queue.")
+        except Exception:
+            logger.exception("Could not queue document %s", document.pk)
+            document.processing_status = "failed"
+            document.processing_message = "Processing queue unavailable"
+            document.error_message = "The background worker is unavailable. Please try again later or contact support."
+            document.save()
+            messages.error(request, "The document was saved, but the processing queue is unavailable. Please try again later.")
+        return redirect("core:document_detail", pk=document.pk)
 
     return render(request, "upload_document.html")
 
@@ -192,8 +186,12 @@ def _build_pages_data(document):
             if isinstance(page_data, dict):
                 metadata = page_data.get("_metadata", {})
                 # Skip internal keys
-                fields = [(k, v) for k, v in page_data.items() if k not in INTERNAL_KEYS and not k.startswith("_")]
-                # Surface detection confidence as a 0-100 percentage for the template badge.
+                page_confidence = (document.field_confidence or {}).get(page_key, {})
+                fields = [
+                    (k, v, round(float(page_confidence.get(k, 0)) * 100))
+                    for k, v in page_data.items()
+                    if k not in INTERNAL_KEYS and not k.startswith("_")
+                ]
                 detection_confidence_pct = round(metadata.get("detection_confidence", 0) * 100)
                 pages_data.append({
                     "page_key": page_key,
@@ -210,6 +208,24 @@ def document_detail(request, pk):
     document = get_object_or_404(Document, pk=pk, user=request.user)
 
     pages_data = _build_pages_data(document)
+    expiry_alerts = []
+    from dateutil import parser as date_parser
+    from dateutil.parser import ParserError
+    from datetime import date
+    for page_key, page_data in (document.display_data or {}).items():
+        if not isinstance(page_data, dict):
+            continue
+        for field_name, field_value in page_data.items():
+            lowered = str(field_name).lower()
+            if not field_value or not any(hint in lowered for hint in ("expiry", "expiration", "valid until", "valid till", "validity", "expires on")):
+                continue
+            try:
+                expiry_date = date_parser.parse(str(field_value), dayfirst=True, fuzzy=True).date()
+            except (ParserError, ValueError, TypeError, OverflowError):
+                continue
+            days_left = (expiry_date - timezone.localdate()).days
+            if days_left <= 60:
+                expiry_alerts.append({"field": field_name, "date": expiry_date, "days_left": days_left, "page": page_key})
 
     has_user_edits = bool(document.user_edited_data)
     can_reprocess = True
@@ -219,6 +235,10 @@ def document_detail(request, pk):
         "pages_data": pages_data,
         "has_user_edits": has_user_edits,
         "can_reprocess": can_reprocess,
+        "field_confidence": document.field_confidence or {},
+        "needs_review": document.needs_review,
+        "review_reasons": document.review_reasons or [],
+        "expiry_alerts": expiry_alerts,
     })
 
 
@@ -279,40 +299,27 @@ def reprocess_document(request, pk):
 
     if request.method == "POST":
         new_doc_type = request.POST.get("doc_type", document.doc_type)
-
+        document.doc_type = new_doc_type or document.doc_type
+        document.processed = False
+        document.processing_status = "queued"
+        document.processing_progress = 0
+        document.processing_message = "Reprocessing queued"
+        document.error_message = None
+        document.field_confidence = {}
+        document.needs_review = False
+        document.review_reasons = []
+        document.save()
         try:
-            ocr_result = extract_document_ai(
-                document.file.path,
-                doc_type=new_doc_type,
-                auto_detect=True,
-            )
-            if "error" in ocr_result:
-                raise Exception(ocr_result["error"])
-
-            ocr_text, final_data = build_document_text_and_fields(ocr_result, doc_type=new_doc_type)
-            document.extracted_data = convert_numpy(final_data)
-            document.extracted_text = ocr_text
-            document.doc_type = new_doc_type or document.doc_type
-            document.processed = True
-            document.processed_at = timezone.now()
-
-            page_1_fields = (final_data or {}).get("page_1") or {}
-            from .models import DOCUMENT_FIELD_TEMPLATES
-            if document.doc_type in DOCUMENT_FIELD_TEMPLATES and not page_1_fields:
-                document.error_message = (
-                    "AI extraction service didn't return structured fields this time "
-                    "(likely a temporary outage) - try Reprocess again shortly."
-                )
-                document.save()
-                messages.warning(request, f"⚠️ {document.error_message}")
-            else:
-                document.error_message = None
-                document.save()
-                messages.success(request, "✅ Document reprocessed successfully!")
-        except Exception as e:
-            logger.error(f"Reprocessing failed for document {document.id}: {e}")
-            messages.error(request, f"❌ Reprocessing failed: {str(e)[:200]}")
-
+            from .tasks import enqueue_document_processing
+            enqueue_document_processing(document)
+            messages.success(request, "Document reprocessing has been queued.")
+        except Exception:
+            logger.exception("Could not queue document reprocessing for %s", document.pk)
+            document.processing_status = "failed"
+            document.processing_message = "Processing queue unavailable"
+            document.error_message = "The background worker is unavailable. Please try again later."
+            document.save()
+            messages.error(request, "The processing queue is unavailable. Please try again later.")
         return redirect("core:document_detail", pk=document.pk)
 
     return render(
@@ -436,14 +443,17 @@ def chat_api(request):
 
     user_message = data.get("message", "").strip()
     conversation_id = data.get("conversation_id", str(uuid.uuid4()))
+    redact_sensitive = data.get("redact_sensitive", getattr(settings, "REDACT_BEFORE_AI", True))
+    if isinstance(redact_sensitive, str):
+        redact_sensitive = redact_sensitive.strip().lower() in {"1", "true", "yes", "on"}
 
     if not user_message:
         return JsonResponse({"error": "No message provided"}, status=400)
 
-    return _handle_chat_query(request, user_message, conversation_id)
+    return _handle_chat_query(request, user_message, conversation_id, redact_sensitive=bool(redact_sensitive))
 
 
-def _handle_chat_query(request, user_message, conversation_id):
+def _handle_chat_query(request, user_message, conversation_id, redact_sensitive=True):
     """Core chat logic – returns JsonResponse."""
     docs = Document.objects.filter(user=request.user, processed=True)
     if not docs.exists():
@@ -463,18 +473,20 @@ def _handle_chat_query(request, user_message, conversation_id):
     # ------------------------------------------------------------------
     for doc in docs.order_by("-created_at"):
         flat_fields = {}
-        for page_data in (doc.display_data or {}).values():
+        matched_page = "page_1"
+        for page_key, page_data in (doc.display_data or {}).items():
             if not isinstance(page_data, dict):
                 continue
             for field_key, field_value in page_data.items():
                 if field_key.startswith("_") or field_key in INTERNAL_KEYS or not field_value:
                     continue
                 if field_key not in flat_fields:
-                    flat_fields[field_key] = field_value
+                    flat_fields[field_key] = (field_value, page_key)
 
-        match = get_exact_field_answer(user_message, flat_fields)
+        match = get_exact_field_answer(user_message, {key: value[0] for key, value in flat_fields.items()})
         if match:
             field_key, field_value = match
+            matched_page = flat_fields.get(field_key, (field_value, "page_1"))[1]
             source = "✏️ From your edited data" if doc.user_edited_data else "📄 From your document"
             return JsonResponse({
                 "response": f"{field_key}: {field_value}",
@@ -485,11 +497,90 @@ def _handle_chat_query(request, user_message, conversation_id):
                 "matched_field": field_key,
                 "ai_generated": False,
                 "source_note": source,
+                "citations": [{"source_id": "D1", "document_id": doc.pk, "document_type": doc.get_doc_type_display(),
+                               "document_name": doc.original_filename or doc.get_doc_type_display(),
+                               "page": matched_page, "field": field_key,
+                               "url": reverse("core:document_detail", kwargs={"pk": doc.pk})}],
                 "conversation_id": conversation_id,
             })
 
     # ------------------------------------------------------------------
-    # STEP 2 — no confident exact-field match. Fall back to the existing
+    # STEP 2 — semantic retrieval (Gemini embeddings + pgvector when enabled).
+    # Chunks carry page/field metadata so every answer can cite its source.
+    # Exact deterministic field lookup above remains local and takes priority.
+    # ------------------------------------------------------------------
+    semantic_results = []
+    try:
+        from .embeddings import semantic_search
+        semantic_results = semantic_search(request.user, user_message, limit=6, redact_sensitive=redact_sensitive)
+    except Exception:
+        logger.exception("Semantic retrieval failed; trying lexical fallback")
+
+    if semantic_results:
+        context_docs = []
+        citations = []
+        for index, result in enumerate(semantic_results, start=1):
+            chunk = result["chunk"]
+            document = chunk.document
+            source_id = f"D{index}"
+            content = chunk.chunk_text or ""
+            if redact_sensitive:
+                from .privacy import redact_field_value, redact_sensitive_text
+                # Redact by semantic field label as well as identifier pattern.
+                # This covers names, addresses and dates of birth that cannot
+                # be safely detected from a value-only regex.
+                label = chunk.field_name or "Document field"
+                raw_value = content.split(":", 1)[-1].strip() if ":" in content else content
+                safe_value = redact_field_value(label, raw_value)
+                content = f"{label}: {safe_value}"
+                content = redact_sensitive_text(content)
+            context_docs.append({
+                "source_id": source_id,
+                "doc_type": document.get_doc_type_display(),
+                "fields": {chunk.field_name or "Document text": content},
+                "extracted_text": content,
+                "page_key": chunk.page_key,
+            })
+            citations.append({
+                "source_id": source_id,
+                "document_id": document.pk,
+                "document_type": document.get_doc_type_display(),
+                "document_name": document.original_filename or document.get_doc_type_display(),
+                "page": chunk.page_key,
+                "field": chunk.field_name,
+                "similarity": round(float(result["score"]), 3),
+                "url": reverse("core:document_detail", kwargs={"pk": document.pk}),
+            })
+        ai_answer = None
+        try:
+            ai_question = user_message
+            if redact_sensitive:
+                from .privacy import redact_sensitive_text
+                ai_question = redact_sensitive_text(user_message)
+            ai_answer = ai_chat.generate_ai_answer(ai_question, context_docs)
+        except Exception:
+            logger.exception("RAG answer generation failed")
+        if ai_answer:
+            return JsonResponse({
+                "response": ai_answer,
+                "confidence": "semantic",
+                "ai_generated": True,
+                "citations": citations,
+                "redacted_before_ai": redact_sensitive,
+                "conversation_id": conversation_id,
+            })
+        best_chunk = semantic_results[0]["chunk"]
+        return JsonResponse({
+            "response": f"A relevant source was found: {best_chunk.field_name}: {best_chunk.chunk_text}",
+            "confidence": "semantic_retrieval",
+            "ai_generated": False,
+            "citations": citations,
+            "redacted_before_ai": redact_sensitive,
+            "conversation_id": conversation_id,
+        })
+
+    # ------------------------------------------------------------------
+    # STEP 3 — no confident semantic match. Fall back to fuzzy content search.
     # fuzzy content search (for free-text questions that don't map to a
     # single predefined field), optionally phrased by the AI layer.
     # ------------------------------------------------------------------
@@ -556,7 +647,16 @@ def _handle_chat_query(request, user_message, conversation_id):
     response_text = fallback_response_text
     try:
         context_docs = ai_chat.build_context_from_matches(best_matches)
-        ai_answer = ai_chat.generate_ai_answer(user_message, context_docs)
+        if redact_sensitive:
+            from .privacy import redact_fields, redact_sensitive_text
+            for context_doc in context_docs:
+                context_doc["fields"] = redact_fields(context_doc.get("fields", {}))
+                context_doc["extracted_text"] = redact_sensitive_text(context_doc.get("extracted_text", ""))
+        ai_question = user_message
+        if redact_sensitive:
+            from .privacy import redact_sensitive_text
+            ai_question = redact_sensitive_text(user_message)
+        ai_answer = ai_chat.generate_ai_answer(ai_question, context_docs)
         if ai_answer:
             response_text = ai_answer
             ai_generated = True
@@ -570,6 +670,10 @@ def _handle_chat_query(request, user_message, conversation_id):
         "document_type": doc_type,
         "data_source": data_source,
         "ai_generated": ai_generated,
+        "citations": [{"source_id": "D1", "document_id": doc_id, "document_type": doc_type,
+                       "document_name": doc_type, "page": "page_1", "field": best[3] if best[2] == "structured_match" else "Document text",
+                       "url": reverse("core:document_detail", kwargs={"pk": doc_id})}],
+        "redacted_before_ai": redact_sensitive,
         "conversation_id": conversation_id,
     })
 
@@ -609,86 +713,80 @@ def _generate_search_suggestion(query: str, documents) -> str:
 @login_required
 @csrf_protect
 def handle_base64_upload(request):
-    """Handle base64 file upload and return OCR results."""
+    """Accept a base64 upload and queue extraction in Celery (never inline)."""
     if request.method != "POST":
         return JsonResponse({"error": "Method not allowed"}, status=405)
-
     try:
         data = json.loads(request.body)
-        file_base64 = data.get("file")
+        data_uri = data.get("file", "")
         file_type = data.get("type", "application/octet-stream")
-    except json.JSONDecodeError:
+        file_name = data.get("filename", "")
+        doc_type = data.get("doc_type", "other_document")
+        confirmed = data.get("confirm_ai_processing")
+    except (json.JSONDecodeError, AttributeError):
         return JsonResponse({"error": "Invalid JSON"}, status=400)
 
-    if not file_base64:
-        return JsonResponse({"error": "Missing file data"}, status=400)
+    if confirmed not in (True, 1, "1", "true", "yes"):
+        return JsonResponse({"error": "Please confirm the AI processing disclosure before upload."}, status=400)
+    if not isinstance(data_uri, str) or not data_uri.startswith("data:") or "," not in data_uri:
+        return JsonResponse({"error": "Invalid base64 data URL"}, status=400)
 
-    tmp_file_path = None
     try:
-        if not file_base64.startswith("data:"):
-            return JsonResponse({"error": "Invalid base64 format"}, status=400)
+        encoded = data_uri.split(",", 1)[1]
+        decoded = base64.b64decode(encoded, validate=True)
+    except (ValueError, base64.binascii.Error):
+        return JsonResponse({"error": "Invalid base64 file data"}, status=400)
 
-        file_data = file_base64.split("base64,")[1]
-        decoded = base64.b64decode(file_data)
+    if not decoded:
+        return JsonResponse({"error": "The uploaded file is empty"}, status=400)
+    if len(decoded) > 10 * 1024 * 1024:
+        return JsonResponse({"error": "File size must be under 10MB"}, status=400)
 
-        ext = ".pdf" if "pdf" in file_type else ".jpg"
-        with tempfile.NamedTemporaryFile(delete=False, suffix=ext) as tmp:
-            tmp.write(decoded)
-            tmp_file_path = tmp.name
-
-        ocr_result = extract_document_ai(tmp_file_path, doc_type=None, auto_detect=True)
-        response = _format_ocr_response(ocr_result)
-        return JsonResponse(response)
-
-    except Exception as e:
-        logger.error(f"Base64 upload processing failed: {e}")
-        return JsonResponse({"error": f"Processing failed: {str(e)}"}, status=500)
-    finally:
-        if tmp_file_path and os.path.exists(tmp_file_path):
-            try:
-                os.unlink(tmp_file_path)
-            except OSError:
-                pass
-
-
-def _format_ocr_response(ocr_result: Dict) -> Dict:
-    """Format OCR result for API response."""
-    text_lines = ["📋 Extracted Data:"]
-    has_errors = False
-    has_warnings = False
-    formatted_data = {}
-
-    for page_key, page_data in ocr_result.items():
-        if "error" in page_data:
-            formatted_data[page_key] = {"error": page_data["error"]}
-            text_lines.append(f"\n❌ {page_key}: {page_data['error']}")
-            has_errors = True
-        else:
-            metadata = page_data.get("_metadata", {})
-            fields = {k: v for k, v in page_data.items() if k not in INTERNAL_KEYS and not k.startswith("_")}
-            formatted_data[page_key] = {"fields": fields, "metadata": metadata}
-            text_lines.append(f"\n📄 {page_key}:")
-            for field, value in fields.items():
-                if value:
-                    text_lines.append(f"  • {field}: {value}")
-            if metadata.get("warnings"):
-                has_warnings = True
-                for warning in metadata["warnings"]:
-                    text_lines.append(f"  ⚠️ {warning}")
-
-    message = "✅ Document processed successfully!"
-    if has_errors:
-        message = "⚠️ Document processed with some errors."
-    elif has_warnings:
-        message = "⚠️ Document processed with quality warnings."
-
-    return {
-        "text": "\n".join(text_lines),
-        "structured_data": formatted_data,
-        "message": message,
-        "has_errors": has_errors,
-        "has_warnings": has_warnings,
+    extension_by_type = {
+        "application/pdf": ".pdf", "image/jpeg": ".jpg", "image/png": ".png",
+        "image/tiff": ".tif",
     }
+    extension = extension_by_type.get(file_type)
+    if not extension:
+        return JsonResponse({"error": "Supported formats are PDF, JPG, PNG and TIFF."}, status=400)
+    safe_name = os.path.basename(file_name or f"document{extension}")
+    if "." not in safe_name:
+        safe_name += extension
+    upload = SimpleUploadedFile(safe_name, decoded, content_type=file_type)
+    try:
+        validate_file_size(upload)
+        validate_file_extension(upload)
+    except ValidationError as exc:
+        return JsonResponse({"error": " ".join(exc.messages)}, status=400)
+
+    document = Document.objects.create(
+        user=request.user, file=upload, doc_type=doc_type or "other_document",
+        processed=False, processing_status="queued", processing_progress=0,
+        processing_message="Waiting for a document worker",
+    )
+    try:
+        from .tasks import enqueue_document_processing
+        task = enqueue_document_processing(document)
+    except Exception:
+        logger.exception("Could not queue base64 upload %s", document.pk)
+        document.processing_status = "failed"
+        document.processing_message = "Processing queue unavailable"
+        document.error_message = "The background worker is unavailable. Please try again later."
+        document.save()
+        return JsonResponse({"error": document.error_message}, status=503)
+
+    return JsonResponse({
+        "success": True,
+        "message": "Upload saved and queued for processing.",
+        "document": {
+            "id": document.pk, "doc_type": document.doc_type,
+            "processed": False, "processing_status": "queued",
+            "processing_progress": 2,
+            "status_url": reverse("core:document_processing_status", kwargs={"pk": document.pk}),
+            "detail_url": reverse("core:document_detail", kwargs={"pk": document.pk}),
+        },
+        "task_id": task.id,
+    }, status=202)
 
 
 # ============================================================
@@ -823,6 +921,119 @@ def export_documents(request):
     response = HttpResponse(zip_buffer.getvalue(), content_type="application/zip")
     response["Content-Disposition"] = 'attachment; filename="ask_me_documents_export.zip"'
     return response
+
+
+# ============================================================
+#  DOCUMENT PROCESSING STATUS
+# ============================================================
+@login_required
+def document_processing_status(request, pk):
+    document = get_object_or_404(Document, pk=pk, user=request.user)
+    return JsonResponse({
+        "id": document.pk,
+        "status": document.processing_status,
+        "progress": document.processing_progress,
+        "message": document.processing_message,
+        "processed": document.processed,
+        "needs_review": document.needs_review,
+        "error": document.error_message or "",
+        "detail_url": reverse("core:document_detail", kwargs={"pk": document.pk}),
+    })
+
+
+# ============================================================
+#  SINGLE-DOCUMENT PDF EXPORT
+# ============================================================
+@login_required
+def export_document_pdf(request, pk):
+    """Download a readable PDF summary of one owned document."""
+    document = get_object_or_404(Document, pk=pk, user=request.user)
+    from reportlab.lib import colors
+    from reportlab.lib.enums import TA_CENTER
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+    from reportlab.lib.units import mm
+    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
+    from xml.sax.saxutils import escape
+
+    buffer = io.BytesIO()
+    pdf = SimpleDocTemplate(buffer, pagesize=A4, rightMargin=18*mm, leftMargin=18*mm, topMargin=18*mm, bottomMargin=18*mm)
+    styles = getSampleStyleSheet()
+    title_style = ParagraphStyle("AskMeTitle", parent=styles["Title"], textColor=colors.HexColor("#2457A6"), alignment=TA_CENTER)
+    story = [Paragraph("ASK ME — Document Summary", title_style), Spacer(1, 8*mm)]
+    story.append(Paragraph(f"<b>Document type:</b> {escape(document.get_doc_type_display())}", styles["BodyText"]))
+    story.append(Paragraph(f"<b>Uploaded:</b> {document.created_at:%d %b %Y, %H:%M}", styles["BodyText"]))
+    story.append(Paragraph(f"<b>Review status:</b> {'Needs review' if document.needs_review else 'No review flag'}", styles["BodyText"]))
+    story.append(Spacer(1, 5*mm))
+    rows = [["Page", "Field", "Value", "Estimated confidence"]]
+    data = document.display_data or {}
+    for page_key, page in data.items():
+        if not isinstance(page, dict):
+            continue
+        confidence = (document.field_confidence or {}).get(page_key, {})
+        for field, value in page.items():
+            if str(field).startswith("_") or field in INTERNAL_KEYS or value in (None, "", [], {}):
+                continue
+            score = confidence.get(field)
+            rows.append([escape(str(page_key)), escape(str(field)), escape(str(value))[:1500], f"{round(float(score)*100)}%" if isinstance(score, (int, float)) else "Not available"])
+    if len(rows) == 1:
+        rows.append(["—", "No fields", "No structured fields were extracted.", "—"])
+    table = Table(rows, colWidths=[22*mm, 38*mm, 95*mm, 28*mm], repeatRows=1)
+    table.setStyle(TableStyle([
+        ("BACKGROUND", (0,0), (-1,0), colors.HexColor("#2457A6")),
+        ("TEXTCOLOR", (0,0), (-1,0), colors.white),
+        ("FONTNAME", (0,0), (-1,0), "Helvetica-Bold"),
+        ("GRID", (0,0), (-1,-1), 0.35, colors.HexColor("#CBD5E1")),
+        ("ROWBACKGROUNDS", (0,1), (-1,-1), [colors.white, colors.HexColor("#F3F6FA")]),
+        ("VALIGN", (0,0), (-1,-1), "TOP"),
+        ("FONTSIZE", (0,0), (-1,-1), 8),
+        ("LEFTPADDING", (0,0), (-1,-1), 5),
+        ("RIGHTPADDING", (0,0), (-1,-1), 5),
+    ]))
+    story.append(table)
+    if document.review_reasons:
+        story += [Spacer(1, 5*mm), Paragraph("<b>Review notes</b>", styles["Heading2"])]
+        for reason in document.review_reasons:
+            story.append(Paragraph("• " + escape(str(reason)), styles["BodyText"]))
+    pdf.build(story)
+    response = HttpResponse(buffer.getvalue(), content_type="application/pdf")
+    response["Content-Disposition"] = f'attachment; filename="ask_me_document_{document.pk}.pdf"'
+    return response
+
+
+# ============================================================
+#  PRIVACY — DELETE MY ACCOUNT AND ASSOCIATED DATA
+# ============================================================
+@login_required
+def delete_my_data(request):
+    if request.method == "POST":
+        confirmation = request.POST.get("confirmation", "").strip()
+        password = request.POST.get("password", "")
+        if confirmation != "DELETE":
+            messages.error(request, "Type DELETE exactly to confirm account and document removal.")
+            return render(request, "delete_my_data.html")
+        if request.user.has_usable_password() and not request.user.check_password(password):
+            messages.error(request, "Your password was not correct. No data was deleted.")
+            return render(request, "delete_my_data.html")
+
+        user = request.user
+        # Remove file objects from the configured storage backend before DB cascade.
+        # If a provider is temporarily unavailable, finish deleting account data
+        # but explicitly tell the user that an orphaned file may need support.
+        storage_cleanup_failed = False
+        for document in Document.objects.filter(user=user).only("id", "file"):
+            if document.file:
+                try:
+                    document.file.delete(save=False)
+                except Exception:
+                    storage_cleanup_failed = True
+                    logger.exception("Could not remove stored file for document %s during account deletion", document.pk)
+        username = user.get_username()
+        logout(request)
+        user.delete()  # cascades documents, chunks, share links and expiry logs
+        logger.info("User account and associated data deleted after self-service request: %s", username)
+        return render(request, "delete_my_data_complete.html", {"storage_cleanup_failed": storage_cleanup_failed})
+    return render(request, "delete_my_data.html")
 
 
 # ============================================================

@@ -390,11 +390,26 @@ class Document(models.Model):
     user_edited_data = EncryptedJSONField(default=dict, blank=True)
     ai_extracted_json = EncryptedJSONField(default=dict, blank=True)  # cache for AI extraction
 
-    # Processing status
+    # Processing status (Celery task state is persisted here so the UI can poll
+    # safely without relying on transient Celery result records).
+    PROCESSING_STATUS_CHOICES = [
+        ("queued", "Queued"),
+        ("processing", "Processing"),
+        ("completed", "Completed"),
+        ("failed", "Failed"),
+    ]
     processed = models.BooleanField(default=False, db_index=True)
+    processing_status = models.CharField(max_length=16, choices=PROCESSING_STATUS_CHOICES, default="queued", db_index=True)
+    processing_progress = models.PositiveSmallIntegerField(default=0)
+    processing_message = models.CharField(max_length=240, blank=True, default="Waiting for a worker")
+    celery_task_id = models.CharField(max_length=255, blank=True, default="")
     processed_at = models.DateTimeField(blank=True, null=True)
     error_message = models.TextField(blank=True, null=True)
     quality_score = models.FloatField(blank=True, null=True)
+    # Per-field estimates are heuristic review signals, not calibrated probabilities.
+    field_confidence = EncryptedJSONField(default=dict, blank=True)
+    needs_review = models.BooleanField(default=False, db_index=True)
+    review_reasons = EncryptedJSONField(default=list, blank=True)
 
     # File information
     original_filename = models.CharField(max_length=255, blank=True, null=True)
@@ -662,3 +677,45 @@ class SharedLink(models.Model):
     def register_view(self):
         self.view_count += 1
         self.save(update_fields=["view_count"])
+
+
+class DocumentChunk(models.Model):
+    """Encrypted, source-aware chunks used by semantic document Q&A."""
+    document = models.ForeignKey(Document, on_delete=models.CASCADE, related_name="semantic_chunks")
+    chunk_index = models.PositiveIntegerField()
+    page_key = models.CharField(max_length=80, blank=True, default="")
+    field_name = models.CharField(max_length=160, blank=True, default="")
+    chunk_text = EncryptedTextField(blank=True, default="")
+    embedding_json = EncryptedJSONField(default=list, blank=True)
+    embedding_model = models.CharField(max_length=100, blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["document_id", "chunk_index"]
+        constraints = [
+            models.UniqueConstraint(fields=["document", "chunk_index"], name="unique_document_chunk_index")
+        ]
+        indexes = [models.Index(fields=["document", "chunk_index"], name="core_chunk_doc_idx")]
+
+    def __str__(self):
+        return f"Chunk {self.chunk_index} for document {self.document_id}"
+
+
+class ExpiryReminderLog(models.Model):
+    """Idempotency record so a daily Celery beat task never repeats reminders."""
+    document = models.ForeignKey(Document, on_delete=models.CASCADE, related_name="expiry_reminders")
+    field_name = models.CharField(max_length=160)
+    expiry_date = models.DateField()
+    days_before = models.PositiveSmallIntegerField()
+    sent_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["document", "field_name", "expiry_date", "days_before"],
+                name="unique_document_expiry_reminder",
+            )
+        ]
+
+    def __str__(self):
+        return f"Expiry reminder for document {self.document_id}: {self.field_name}"

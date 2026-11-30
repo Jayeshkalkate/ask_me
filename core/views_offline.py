@@ -21,158 +21,62 @@ logger = logging.getLogger(__name__)
 
 @login_required
 def offline_upload(request):
-    """
-    Endpoint the client syncs queued documents to once back online (see
-    static/js/offline-processor.js::syncPendingDocuments). Files uploaded
-    while offline are NOT processed on-device anymore - they're just saved
-    locally and pushed here as soon as connectivity returns, so AI
-    extraction (Gemini, same as the normal online upload) can run and
-    return real structured data.
-    """
-    if request.method != 'POST':
-        return JsonResponse({'error': 'Method not allowed'}, status=405)
+    """Persist online uploads and offline syncs, then queue Celery extraction.
 
+    This endpoint intentionally does not run Gemini/OCR inside the web request.
+    """
+    if request.method != "POST":
+        return JsonResponse({"error": "Method not allowed"}, status=405)
+    if request.POST.get("confirm_ai_processing") != "1":
+        return JsonResponse({"error": "Please confirm the AI processing disclosure before upload."}, status=400)
+    uploaded_file = request.FILES.get("file")
+    doc_type = request.POST.get("doc_type", "other_document")
+    if not uploaded_file:
+        return JsonResponse({"error": "No file uploaded"}, status=400)
+    if uploaded_file.size > 10 * 1024 * 1024:
+        return JsonResponse({"error": "File size must be under 10MB"}, status=400)
     try:
-        uploaded_file = request.FILES.get('file')
-        doc_type = request.POST.get('doc_type', 'other_document')
+        validate_file_extension(uploaded_file)
+    except ValidationError as exc:
+        return JsonResponse({"error": " ".join(exc.messages)}, status=400)
 
-        if not uploaded_file:
-            return JsonResponse({'error': 'No file uploaded'}, status=400)
+    document = Document.objects.create(
+        user=request.user,
+        file=uploaded_file,
+        doc_type=doc_type,
+        processed=False,
+        processing_status="queued",
+        processing_progress=0,
+        processing_message="Waiting for a document worker",
+    )
+    try:
+        from .tasks import enqueue_document_processing
+        task = enqueue_document_processing(document)
+    except Exception:
+        logger.exception("Could not queue API upload %s", document.pk)
+        document.processing_status = "failed"
+        document.processing_message = "Processing queue unavailable"
+        document.error_message = "The background worker is unavailable. Please try again later."
+        document.save()
+        return JsonResponse({"error": "Document saved, but the processing queue is unavailable. Please try again later."}, status=503)
 
-        # Validate file size (10MB max) and extension - matches the
-        # classic upload_document view's validation, which this endpoint
-        # never applied before (see validate_file_size/validate_file_extension
-        # in core/models.py, used by Document's own field validators).
-        if uploaded_file.size > 10 * 1024 * 1024:
-            return JsonResponse({'error': 'File size must be under 10MB'}, status=400)
-        try:
-            validate_file_extension(uploaded_file)
-        except ValidationError as e:
-            return JsonResponse({'error': ' '.join(e.messages)}, status=400)
-
-        # Process file immediately
-        try:
-            # Create temp file
-            ext = os.path.splitext(uploaded_file.name)[1].lower()
-            with tempfile.NamedTemporaryFile(delete=False, suffix=ext) as tmp:
-                for chunk in uploaded_file.chunks():
-                    tmp.write(chunk)
-                tmp_path = tmp.name
-
-            # Extract text using the free Gemini AI tier (Tesseract disabled)
-            ocr_result = extract_document_ai(
-                tmp_path,
-                doc_type=doc_type,
-                auto_detect=True
-            )
-
-            # Cleanup temp file
-            try:
-                os.unlink(tmp_path)
-            except OSError:
-                pass
-
-            if isinstance(ocr_result, dict) and "error" in ocr_result and len(ocr_result) == 1:
-                return JsonResponse({'error': ocr_result["error"]}, status=502)
-
-            # Prefer the AI's own structured fields (extracted directly
-            # against doc_type's predefined schema in ai_extract.py) over
-            # the legacy regex-based fallback - see core/utils.py.
-            extracted_text, extracted_data = build_document_text_and_fields(ocr_result, doc_type=doc_type)
-            extracted_text = clean_ocr_text(extracted_text)
-
-            # Known doc type but no structured fields came back (Gemini's
-            # structured call failed, e.g. a transient 503) - tell the
-            # client plainly instead of quietly syncing an empty/guessed
-            # result, so it can show a "needs reprocessing" state.
-            from .models import DOCUMENT_FIELD_TEMPLATES
-            page_1_fields = (extracted_data or {}).get("page_1") or {}
-            extraction_incomplete = bool(
-                doc_type in DOCUMENT_FIELD_TEMPLATES and not page_1_fields
-            )
-
-            # Auto-detect document type only if the user didn't pick one
-            # (a known doc_type already drove structured extraction above).
-            if not doc_type or doc_type == 'other_document':
-                detected = detect_document_type(extracted_text)
-                if detected and detected != 'Other_Document':
-                    doc_type = detected.lower().replace(' ', '_')
-                else:
-                    doc_type = 'other_document'
-
-            # Create response with document data
-            document_data = {
-                'file_name': uploaded_file.name,
-                'file_size': uploaded_file.size,
-                'doc_type': doc_type,
-                'doc_type_display': dict(Document.DOC_TYPES).get(
-                    doc_type, doc_type.replace('_', ' ').title()
-                ),
-                'extracted_text': extracted_text[:5000] if extracted_text else '',
-                'extracted_data': extracted_data,
-                'processed': True,
-                'extraction_incomplete': extraction_incomplete,
-                'processed_at': timezone.now().isoformat(),
-                'created_at': timezone.now().isoformat()
-            }
-
-            # Persist a real Document row - this used to be skipped
-            # entirely, so anything uploaded through this endpoint (the
-            # chat page's quick-upload widget, and documents queued while
-            # offline once they sync back) was extracted successfully but
-            # then silently thrown away server-side: it never appeared in
-            # the Document Library, couldn't be shared/exported, and was
-            # permanently lost if the browser's IndexedDB was ever
-            # cleared. The uploaded file's read pointer was already
-            # consumed above (chunks() while writing the temp file for
-            # extraction), so it must be rewound before Django's storage
-            # backend can read it again to save it.
-            try:
-                uploaded_file.seek(0)
-            except (AttributeError, ValueError):
-                pass
-            document = Document.objects.create(
-                user=request.user,
-                file=uploaded_file,
-                doc_type=doc_type,
-                extracted_text=extracted_text,
-                extracted_data=convert_numpy(extracted_data),
-                processed=True,
-                processed_at=timezone.now(),
-                error_message=(
-                    "AI extraction service didn't return structured fields for this "
-                    "document (likely a temporary outage) - reprocess it once the "
-                    "service has recovered."
-                    if extraction_incomplete else None
-                ),
-            )
-            document_data['id'] = document.id
-            document_data['created_at'] = document.created_at.isoformat()
-            document_data['processed_at'] = document.processed_at.isoformat()
-
-            message = (
-                "AI extraction service didn't return structured fields for this "
-                "document (likely a temporary outage) - reprocess it once you're "
-                "back online and the service has recovered."
-                if extraction_incomplete else
-                'Document processed successfully offline'
-            )
-            return JsonResponse({
-                'success': True,
-                'document': document_data,
-                'message': message,
-            })
-
-        except Exception as e:
-            logger.error(f"Offline processing failed: {e}")
-            return JsonResponse(
-                {'error': f'Processing failed: {str(e)}'},
-                status=500
-            )
-
-    except Exception as e:
-        logger.error(f"Offline upload error: {e}")
-        return JsonResponse({'error': str(e)}, status=500)
+    return JsonResponse({
+        "success": True,
+        "message": "Upload saved and queued for secure processing.",
+        "document": {
+            "id": document.pk,
+            "file_name": document.original_filename or uploaded_file.name,
+            "doc_type": document.doc_type,
+            "doc_type_display": document.get_doc_type_display(),
+            "processed": False,
+            "processing_status": "queued",
+            "processing_progress": 2,
+            "processing_message": "Waiting for a document worker",
+            "status_url": f"/document/{document.pk}/status/",
+            "detail_url": f"/document/{document.pk}/",
+        },
+        "task_id": task.id,
+    }, status=202)
 
 
 @login_required
@@ -211,6 +115,10 @@ def offline_documents_api(request):
                 'user_edited_data': convert_numpy(doc.user_edited_data) if doc.user_edited_data else None,
                 'extracted_text': (doc.extracted_text or '')[:5000],
                 'processed': doc.processed,
+                'processing_status': doc.processing_status,
+                'processing_progress': doc.processing_progress,
+                'processing_message': doc.processing_message,
+                'needs_review': doc.needs_review,
                 'error_message': doc.error_message or '',
                 'created_at': doc.created_at.isoformat() if doc.created_at else None,
                 'processed_at': doc.processed_at.isoformat() if doc.processed_at else None,

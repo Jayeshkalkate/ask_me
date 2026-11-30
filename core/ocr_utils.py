@@ -53,20 +53,26 @@ MAX_IMAGE_DIMENSION = 4000
 #  TESSERACT SETUP
 # ============================================================
 TESSERACT_AVAILABLE = False
-TESSERACT_PATH = getattr(settings, "PYTESSERACT_CMD", None)
+TESSERACT_PATH = (getattr(settings, "PYTESSERACT_CMD", "") or "").strip()
 
 if pytesseract is not None:
-    if TESSERACT_PATH and os.path.exists(TESSERACT_PATH):
+    # Prefer an explicit configured path; otherwise find the executable on PATH.
+    # Forward-slash paths also work on Windows and are easier to store in .env.
+    resolved_tesseract = TESSERACT_PATH if TESSERACT_PATH and os.path.isfile(TESSERACT_PATH) else shutil.which("tesseract")
+    if resolved_tesseract:
         try:
-            pytesseract.pytesseract.tesseract_cmd = TESSERACT_PATH
+            pytesseract.pytesseract.tesseract_cmd = resolved_tesseract
+            # Probe the executable once at startup so a broken installation is
+            # reported clearly instead of failing deep inside a document task.
+            pytesseract.get_tesseract_version()
             TESSERACT_AVAILABLE = True
-            logger.info(f"✅ Tesseract configured: {TESSERACT_PATH}")
+            logger.info("✅ Tesseract configured: %s", resolved_tesseract)
         except Exception as e:
-            logger.warning(f"⚠ Failed to initialize Tesseract: {e}")
+            logger.warning("⚠ Tesseract executable could not be started; local OCR disabled: %s", e)
     else:
-        logger.warning("⚠ Tesseract not found — pytesseract OCR disabled")
+        logger.warning("⚠ Tesseract executable not found — install Tesseract or set PYTESSERACT_CMD")
 else:
-    logger.warning("⚠ pytesseract not installed — OCR disabled")
+    logger.warning("⚠ pytesseract Python package not installed — OCR disabled; run pip install -r requirements.txt")
 
 # ============================================================
 #  CUSTOM EXCEPTIONS

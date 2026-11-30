@@ -167,7 +167,7 @@
         <div id="localDocumentList" class="space-y-4 mb-4"></div>
 
         {% if page_obj %}
-        <form id="exportForm" method="post" action="{% url 'core:export_documents' %}">
+        <form id="exportForm" data-no-loader method="post" action="{% url 'core:export_documents' %}">
             {% csrf_token %}
         <div class="space-y-4">
             {% for doc in page_obj %}

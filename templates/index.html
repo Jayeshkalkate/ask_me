@@ -250,7 +250,7 @@
                 <a href="{% url 'contactus' %}" class="quick-reply">🙋 Speak to a human</a>
             </div>
 
-            <form id="chatForm" class="flex gap-2 items-center" autocomplete="off">
+            <form id="chatForm" data-no-loader class="flex gap-2 items-center" autocomplete="off">
                 {% csrf_token %}
                 <input type="text"
                        id="chatInput"
@@ -267,6 +267,13 @@
                 </button>
             </form>
 
+            <div class="mt-2 flex items-center justify-between gap-3 flex-wrap text-[11px] text-[#495057] dark:text-[#ADB5BD]">
+                <label class="inline-flex items-center gap-2 cursor-pointer select-none">
+                    <input type="checkbox" id="redactSensitiveToggle" checked class="rounded border-slate-300 text-blue-600 focus:ring-blue-500" />
+                    <span>Mask sensitive values before AI processing</span>
+                </label>
+                <span>Answers include document and field sources when available.</span>
+            </div>
             <!-- Offline hint -->
             <div id="offlineHint" class="mt-2 text-[11px] text-[#F9AB00] dark:text-[#F9AB00] hidden transition-colors duration-300">
                 ⚡ You're offline. Answering from documents already saved on this device — new uploads will be processed once you're back online.
@@ -299,7 +306,7 @@
             </button>
         </div>
 
-        <form id="uploadForm" method="POST" enctype="multipart/form-data" action="{% url 'core:upload' %}">
+        <form id="uploadForm" data-no-loader method="POST" enctype="multipart/form-data" action="{% url 'core:upload' %}">
             {% csrf_token %}
             <p class="text-[14px] text-[#495057] dark:text-[#ADB5BD] mb-3 transition-colors duration-300">Supported formats: PDF, JPG, PNG, TIFF (max 10MB)</p>
 
@@ -376,6 +383,10 @@
             <div id="uploadStatus" class="mt-3 text-[14px] hidden"></div>
 
             <!-- Actions -->
+            <label class="mt-4 flex items-start gap-3 rounded-xl border border-amber-200 dark:border-amber-900 bg-amber-50 dark:bg-amber-950/25 p-3 text-sm text-amber-900 dark:text-amber-100">
+                <input type="checkbox" id="uploadAiConsent" class="mt-1" required>
+                <span><strong>I understand:</strong> this original document file will be sent to Google Gemini for extraction. Sensitive-data masking is applied to later chat and embedding text by default; it does not automatically redact the original image/PDF before extraction. Google states that data submitted on the Gemini API free tier may be used to improve its products. Do not upload a document unless you accept that provider processing; manually cover anything you do not want processed first.</span>
+            </label>
             <div class="flex justify-end gap-3 mt-5 pt-4 border-t border-[#E9ECEF] dark:border-[#2A2A2A] transition-colors duration-300">
                 <button type="button" id="cancelUpload" 
                         class="px-4 py-2 text-[14px] font-medium text-[#495057] dark:text-[#ADB5BD] hover:bg-[#E9ECEF] dark:hover:bg-[#2A2A2A] rounded-lg transition-all duration-200">
@@ -566,6 +577,14 @@
 
                 const docInfo = DOCUMENT_TYPES[docType] || DOCUMENT_TYPES['other_document'];
 
+                const aiConsent = document.getElementById("uploadAiConsent");
+                if (!aiConsent || !aiConsent.checked) {
+                    showStatus("Please confirm that you understand this file will be sent to Google Gemini for extraction.", "text-[#D93025]");
+                    processBtn.disabled = false;
+                    processBtn.innerHTML = "Process Document";
+                    return;
+                }
+
                 // -------- OFFLINE: queue locally, sync later --------
                 if (!navigator.onLine) {
                     try {
@@ -598,6 +617,7 @@
                     const formData = new FormData();
                     formData.append("file", file);
                     formData.append("doc_type", docType);
+                    formData.append("confirm_ai_processing", "1");
 
                     const response = await fetch("/api/offline/upload/", {
                         method: "POST",
@@ -610,26 +630,31 @@
                     const result = await response.json();
 
                     if (result.success) {
-                        if (window.offlineStorage) {
-                            // upsertDocument (not saveDocument) because the
-                            // server now returns a real document id - using
-                            // put-by-id keeps this in sync with the bulk
-                            // pull-sync in pwa.js instead of risking a
-                            // duplicate/conflicting local-only record.
+                        if (window.offlineStorage && result.document) {
+                            // The server has persisted the upload; extraction now
+                            // runs in Celery. Cache it as pending, never as processed.
                             await window.offlineStorage.upsertDocument({
                                 ...result.document,
                                 user_id: {{ request.user.id }},
                                 doc_type_display: docInfo.label,
                                 doc_type_icon: docInfo.icon,
+                                processed: false,
+                                pending_ai_extraction: true,
+                                synced: true,
                             });
                         }
 
-                        showStatus(`✅ ${docInfo.icon} ${docInfo.label} processed and saved!`, "text-[#0F9D58]");
+                        showStatus(`✓ ${docInfo.label} uploaded. Background processing has started…`, "text-[#0F9D58]");
+                        processBtn.innerHTML = '<span class="inline-block animate-spin w-4 h-4 border-2 border-white border-t-transparent rounded-full"></span> Queued';
 
                         setTimeout(() => {
                             closeModalFn();
-                            window.location.reload();
-                        }, 1500);
+                            if (result.document?.detail_url) {
+                                window.location.href = result.document.detail_url;
+                            } else {
+                                window.location.reload();
+                            }
+                        }, 900);
                     } else {
                         throw new Error(result.error || "Processing failed");
                     }
@@ -891,7 +916,7 @@
             return div.innerHTML;
         }
 
-        function appendBubble(text, who) {
+        function appendBubble(text, who, citations = []) {
             if (!chatHistory) return;
             if (welcomeEl) welcomeEl.remove();
             // Always follow your own message; follow the bot only if the reader is at the bottom.
@@ -899,6 +924,23 @@
             const bubble = document.createElement("div");
             bubble.className = who === "user" ? "message-bubble-user" : "message-bubble-bot";
             bubble.innerHTML = escapeHtml(text).replace(/\n/g, "<br>");
+            if (who !== "user" && Array.isArray(citations) && citations.length) {
+                const sourceBox = document.createElement("div");
+                sourceBox.className = "mt-3 pt-2 border-t border-slate-300/50 dark:border-slate-600/50 text-xs";
+                const heading = document.createElement("strong");
+                heading.textContent = "Sources in your documents";
+                sourceBox.appendChild(heading);
+                citations.forEach((source) => {
+                    const link = document.createElement("a");
+                    const safePath = typeof source.url === "string" && source.url.startsWith("/") ? source.url : "";
+                    link.href = safePath || "#";
+                    link.className = "block mt-1 underline underline-offset-2 hover:opacity-80";
+                    link.textContent = [source.source_id, source.document_name || source.document_type, source.field, source.page].filter(Boolean).join(" · ");
+                    if (!safePath) link.removeAttribute("href");
+                    sourceBox.appendChild(link);
+                });
+                bubble.appendChild(sourceBox);
+            }
             chatHistory.appendChild(bubble);
             if (follow) {
                 scrollToBottom(true);
@@ -943,14 +985,19 @@
                     "X-CSRFToken": getCsrf(),
                 },
                 credentials: "same-origin",
-                body: JSON.stringify({ message: question }),
+                body: JSON.stringify({
+                    message: question,
+                    redact_sensitive: document.getElementById("redactSensitiveToggle")?.checked !== false
+                }),
             });
             if (!response.ok) {
                 throw new Error(`Server returned ${response.status}`);
             }
             const data = await response.json();
             if (data.error) throw new Error(data.error);
-            return data.response || "I couldn't find an answer to that.";
+            let answer = data.response || "I couldn't find an answer to that.";
+            if (data.redacted_before_ai) answer += "\n\nPrivacy note: sensitive identifiers were masked before AI processing.";
+            return { text: answer, citations: Array.isArray(data.citations) ? data.citations : [] };
         }
 
         // Send button: grey while empty, brand blue once there is something to send.
@@ -980,10 +1027,15 @@
             const startedAt = Date.now();
 
             let answer;
+            let citations = [];
             try {
-                answer = navigator.onLine
-                    ? await answerOnline(question)
-                    : await answerOffline(question);
+                if (navigator.onLine) {
+                    const result = await answerOnline(question);
+                    answer = result.text;
+                    citations = result.citations;
+                } else {
+                    answer = await answerOffline(question);
+                }
             } catch (error) {
                 console.error("Chat error:", error);
                 answer = "❌ Something went wrong answering that. Please try again.";
@@ -999,7 +1051,7 @@
             if (remaining > 0) await new Promise((resolve) => setTimeout(resolve, remaining));
 
             hideTyping();
-            appendBubble(answer, "bot");
+            appendBubble(answer, "bot", citations);
             setBusy(false);
             if (chatInput && window.matchMedia("(pointer: fine)").matches) chatInput.focus();
         }

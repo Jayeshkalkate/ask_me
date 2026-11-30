@@ -30,6 +30,9 @@ services:
       - key: TIME_ZONE
         value: "Asia/Kolkata"
 
+      - key: REDIS_URL
+        sync: false
+
       # 👇 You must set these in the Render dashboard (not in this file)
       # - DATABASE_URL             (free Neon Postgres)
       # - EMAIL_HOST_PASSWORD      (Gmail App Password)
@@ -37,6 +40,8 @@ services:
       # - GEMINI_API_KEY           (free Google AI Studio key)
       # - DOCUMENT_ENCRYPTION_KEY
       # - CSRF_TRUSTED_ORIGINS     (e.g. https://ask-me-smart-document-assistant.onrender.com)
+      # - REDIS_URL                (required to run Celery; use a Redis-compatible
+      #                             endpoint such as a managed Redis/Upstash URL)
       # - CLOUDINARY_URL           (free Cloudinary account - Dashboard > API
       #                             Environment variable; keeps uploaded
       #                             files alive across restarts, since

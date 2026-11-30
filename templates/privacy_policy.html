@@ -200,6 +200,27 @@
             </div>
 
             <!-- ============================================================ -->
+            <!-- AI PROCESSING, EMBEDDINGS, REDACTION AND USER CONTROL -->
+            <!-- ============================================================ -->
+            <div>
+                <h2 class="text-[22px] font-bold text-[#121416] dark:text-[#F8F9FA] mb-3 pb-2 border-b border-[#E9ECEF] dark:border-[#2A2A2A]">AI processing and external services</h2>
+                <p class="text-[15px] text-[#495057] dark:text-[#ADB5BD] leading-relaxed">When you request extraction or AI-assisted answers, the relevant document image or text may be sent to Google Gemini to perform the requested processing. Semantic search may also send text to Google's Gemini embedding API to create search vectors. These services are external processors and are subject to their own terms and privacy practices. Google currently states that data submitted through the Gemini API free tier may be used to improve its products; check Google's current terms before relying on the service for sensitive documents. Do not upload documents unless you are comfortable with this processing and the applicable provider terms.</p>
+            </div>
+            <div>
+                <h2 class="text-[22px] font-bold text-[#121416] dark:text-[#F8F9FA] mb-3 pb-2 border-b border-[#E9ECEF] dark:border-[#2A2A2A]">Sensitive-data redaction</h2>
+                <p class="text-[15px] text-[#495057] dark:text-[#ADB5BD] leading-relaxed">Sensitive-data redaction is enabled by default before chat prompts and text embeddings are sent to Gemini. The assistant masks common patterns such as Aadhaar-like numbers, PAN, phone numbers, email addresses and passport numbers. Redaction is best-effort, not a guarantee: unusual formats may not be detected. You can change the chat redaction option before asking a question. Exact-field answers can be resolved locally without sending the exact value to Gemini. Important: the initial document image/PDF is sent to Gemini for extraction after you confirm the upload disclosure. The original image/PDF is not automatically redacted before this first extraction request. Please mask any information you do not want processed before uploading.</p>
+            </div>
+            <div>
+                <h2 class="text-[22px] font-bold text-[#121416] dark:text-[#F8F9FA] mb-3 pb-2 border-b border-[#E9ECEF] dark:border-[#2A2A2A]">Encrypted storage and semantic search</h2>
+                <p class="text-[15px] text-[#495057] dark:text-[#ADB5BD] leading-relaxed">Extracted document fields and stored document chunks use encrypted database fields when the server's document-encryption key is configured. Embedding vectors are stored to support semantic search and are linked to your account's documents. The encrypted JSON copy is protected by the document encryption field; when pgvector is enabled, the numeric vector is also stored in a native PostgreSQL vector column for indexed similarity search and is not field-encrypted. Access to that column is controlled by the database service. Access through Ask Me is scoped to your signed-in account. Encryption-key loss can make encrypted fields unreadable, so the operator must maintain secure backups.</p>
+            </div>
+            <div>
+                <h2 class="text-[22px] font-bold text-[#121416] dark:text-[#F8F9FA] mb-3 pb-2 border-b border-[#E9ECEF] dark:border-[#2A2A2A]">Data retention and deletion</h2>
+                <p class="text-[15px] text-[#495057] dark:text-[#ADB5BD] leading-relaxed">Your uploaded files and extracted records remain in your account until you delete them or delete your account, subject to operational backups and legal obligations. You can delete individual documents from the library. You can also request deletion of your account and linked server-side records using the control below. Copies previously downloaded, shared externally, or retained in backups may not be removed immediately. Clear offline browser copies from every device you used.</p>
+                <a href="{% url 'core:delete_my_data' %}" class="inline-flex mt-3 items-center gap-2 rounded-xl bg-red-600 hover:bg-red-700 text-white px-4 py-2.5 text-sm font-semibold transition-all duration-200 hover:-translate-y-0.5">Delete my data</a>
+            </div>
+
+            <!-- ============================================================ -->
             <!-- 9. CONTACT US -->
             <!-- ============================================================ -->
             <div>

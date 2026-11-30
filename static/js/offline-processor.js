@@ -172,6 +172,7 @@
                         formData.append('file', doc.file_blob, doc.file_name);
                     }
                     formData.append('doc_type', doc.doc_type);
+                    formData.append('confirm_ai_processing', '1');
 
                     const response = await fetch(uploadUrl, {
                         method: 'POST',
@@ -191,9 +192,15 @@
                             doc.extracted_data = serverDoc.extracted_data || doc.extracted_data;
                             doc.doc_type = serverDoc.doc_type || doc.doc_type;
                             doc.processed = !!serverDoc.processed;
-                            doc.processed_at = serverDoc.processed_at || new Date().toISOString();
+                            doc.processing_status = serverDoc.processing_status || 'queued';
+                            doc.processing_progress = serverDoc.processing_progress || 2;
+                            doc.processing_message = serverDoc.processing_message || 'Waiting for a document worker';
+                            doc.processing_status_url = serverDoc.status_url || '';
+                            doc.processed_at = serverDoc.processed_at || null;
                         } else {
-                            doc.processed = true;
+                            // A 202 response means uploaded and queued, not extracted.
+                            doc.processed = false;
+                            doc.processing_status = 'queued';
                         }
 
                         doc.pending_ai_extraction = false;

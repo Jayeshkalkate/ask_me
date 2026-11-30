@@ -1,0 +1,83 @@
+services:
+  db:
+    image: pgvector/pgvector:pg16-bookworm
+    environment:
+      POSTGRES_DB: ask_me
+      POSTGRES_USER: ask_me
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local-only-change-this}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ask_me -d ask_me"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  web:
+    build: .
+    command: sh -c "python manage.py migrate --noinput && python manage.py collectstatic --noinput && gunicorn ask_me.wsgi:application --bind 0.0.0.0:8000 --workers 2 --threads 2 --timeout 120"
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://ask_me:${POSTGRES_PASSWORD:-local-only-change-this}@db:5432/ask_me
+      REDIS_URL: redis://redis:6379/0
+      DEBUG: "True"
+      ALLOWED_HOSTS: "localhost,127.0.0.1,web"
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - static_data:/app/staticfiles
+      - media_data:/app/media
+
+  worker:
+    build: .
+    command: celery -A ask_me worker --loglevel=INFO --concurrency=2
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://ask_me:${POSTGRES_PASSWORD:-local-only-change-this}@db:5432/ask_me
+      REDIS_URL: redis://redis:6379/0
+      DEBUG: "True"
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      web:
+        condition: service_started
+
+  beat:
+    build: .
+    command: celery -A ask_me beat --loglevel=INFO
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://ask_me:${POSTGRES_PASSWORD:-local-only-change-this}@db:5432/ask_me
+      REDIS_URL: redis://redis:6379/0
+      DEBUG: "True"
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      web:
+        condition: service_started
+
+volumes:
+  postgres_data:
+  redis_data:
+  static_data:
+  media_data:

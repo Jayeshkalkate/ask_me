@@ -1,84 +1,201 @@
-# core/tasks.py - Background OCR processing (thread fallback)
+"""Celery tasks for document extraction, semantic indexing and expiry notices."""
 import logging
 import os
+import tempfile
+from datetime import timedelta
+from shutil import copyfileobj
+
+from celery import shared_task
+from dateutil import parser as date_parser
+from dateutil.parser import ParserError
+from django.conf import settings
+from django.core.mail import send_mail
+from django.db import IntegrityError
 from django.utils import timezone
-from .models import Document, convert_numpy, DOCUMENT_FIELD_TEMPLATES
+
+from .confidence import estimate_field_confidence, mean_confidence
+from .models import Document, DocumentChunk, DOCUMENT_FIELD_TEMPLATES, ExpiryReminderLog
 from .ai_utils import detect_document_type
 from .ai_extract import extract_document_ai
 from .utils import build_document_text_and_fields
 
 logger = logging.getLogger(__name__)
 
-# Celery is temporarily disabled; using threading fallback
-# from celery import shared_task
-# @shared_task
+
+def enqueue_document_processing(document: Document):
+    """Queue extraction and persist the Celery task id/status for the UI."""
+    # Set the durable state before publishing to avoid a fast worker completing
+    # before a later status update accidentally overwrites it back to queued.
+    Document.objects.filter(pk=document.pk).update(
+        processing_status="queued", processing_progress=2,
+        processing_message="Waiting for a document worker", processed=False,
+        error_message=None,
+    )
+    result = process_document_task.apply_async(args=[document.pk])
+    Document.objects.filter(pk=document.pk).update(celery_task_id=result.id)
+    return result
 
 
-def process_document_in_background(doc_id: int) -> None:
-    """Background worker for OCR processing."""
+@shared_task(bind=True, name="core.tasks.process_document_task")
+def process_document_task(self, document_id: int):
+    """Extract a user's document in a worker process, not a web thread."""
+    document = None
     try:
-        doc = Document.objects.get(id=doc_id)
-        if doc.processed and doc.error_message is None:
-            logger.info(f"Document {doc_id} already processed, skipping.")
-            return
+        document = Document.objects.get(pk=document_id)
+        document.processing_status = "processing"
+        document.processing_progress = 8
+        document.processing_message = "Preparing document"
+        document.processed = False
+        document.error_message = None
+        document.save()
 
-        # Check if file exists
-        if not doc.file or not doc.file.path or not os.path.exists(doc.file.path):
-            doc.processed = False
-            doc.error_message = "File not found on disk."
-            doc.save(update_fields=["processed", "error_message"])
-            return
+        if not document.file:
+            raise FileNotFoundError("The uploaded file is no longer available.")
 
-        ocr_result = extract_document_ai(doc.file.path, doc_type=doc.doc_type)
-        if not ocr_result or "error" in ocr_result:
-            doc.processed = False
-            doc.error_message = ocr_result.get("error", "AI extraction failed – no text detected")
-            doc.extracted_data = {}
-            doc.save(update_fields=["processed", "error_message", "extracted_data"])
-            return
+        suffix = document.file_extension or ".bin"
+        with tempfile.TemporaryDirectory(prefix="askme-ocr-") as temp_dir:
+            local_path = os.path.join(temp_dir, f"document{suffix}")
+            # FieldFile.path is not available for remote stores such as Cloudinary.
+            # Use the storage API so local and cloud storage both work.
+            with document.file.open("rb") as source, open(local_path, "wb") as target:
+                copyfileobj(source, target)
 
-        ocr_text, final_data = build_document_text_and_fields(ocr_result, doc_type=doc.doc_type)
-        doc.extracted_text = ocr_text
+            document.processing_progress = 18
+            document.processing_message = "Reading document and detecting its type"
+            document.save(update_fields=["processing_progress", "processing_message"])
 
-        # Auto-detect doc type only if the user left it as the default and
-        # nothing schema-based came back (a known doc_type already drove
-        # structured extraction above, so don't second-guess it here).
-        if (not doc.doc_type or doc.doc_type == "other_document") and len(ocr_text) >= 20:
-            doc.doc_type = detect_document_type(ocr_text) or doc.doc_type
+            requested_type = document.doc_type if document.doc_type and document.doc_type != "other_document" else None
+            ocr_result = extract_document_ai(local_path, doc_type=requested_type, auto_detect=True)
+            if not ocr_result or "error" in ocr_result:
+                raise RuntimeError((ocr_result or {}).get("error", "Document extraction returned no result"))
 
-        doc.extracted_data = convert_numpy(final_data)
-        doc.processed = True
+            document.processing_progress = 62
+            document.processing_message = "Extracting document fields"
+            document.save(update_fields=["processing_progress", "processing_message"])
+            ocr_text, final_data = build_document_text_and_fields(ocr_result, doc_type=requested_type or "other_document")
 
-        # If this is a known document type (aadhaar_card, pan_card, ...) but
-        # the structured Gemini call didn't return any fields - almost
-        # always a transient API outage, not a bad document - surface that
-        # plainly instead of marking the document "done" with no data or
-        # guessed data. The raw text (if any) is still saved and searchable.
+            detected_type = detect_document_type(ocr_text) if ocr_text else None
+            if requested_type is None and detected_type:
+                # Re-run with the detected schema so the field set is structured,
+                # not merely assigned a guessed label after generic extraction.
+                detected_result = extract_document_ai(local_path, doc_type=detected_type, auto_detect=True)
+                if detected_result and "error" not in detected_result:
+                    detected_text, detected_data = build_document_text_and_fields(detected_result, doc_type=detected_type)
+                    if (detected_data.get("page_1") or {}):
+                        ocr_result, ocr_text, final_data = detected_result, detected_text or ocr_text, detected_data
+                document.doc_type = detected_type
+
+        confidence, needs_review, review_reasons = estimate_field_confidence(final_data, ocr_text)
         page_1_fields = (final_data or {}).get("page_1") or {}
-        if doc.doc_type in DOCUMENT_FIELD_TEMPLATES and not page_1_fields:
-            doc.error_message = (
-                "AI extraction service didn't return structured fields for this "
-                "document (likely a temporary outage). The document was saved - "
-                "use \"Reprocess\" to try again."
-            )
-        else:
-            doc.error_message = None
+        has_schema = document.doc_type in DOCUMENT_FIELD_TEMPLATES
+        if has_schema and not page_1_fields:
+            needs_review = True
+            review_reasons.append("Structured extraction did not return any fields.")
 
-        doc.processed_at = timezone.now()
-        doc.save()
+        document.extracted_data = final_data or {}
+        document.field_confidence = confidence
+        document.needs_review = needs_review
+        document.review_reasons = list(dict.fromkeys(review_reasons))
+        document.quality_score = mean_confidence(confidence)
+        document.processed = True
+        document.processing_status = "completed"
+        document.processing_progress = 100
+        document.processing_message = "Extraction complete" if not needs_review else "Extraction complete — please review highlighted fields"
+        document.error_message = None if page_1_fields or not has_schema else "No structured fields were returned; raw text is available for review."
+        document.processed_at = timezone.now()
+        document.save()
 
-        logger.info(f"Background processing completed for doc {doc_id}")
+        # Embedding generation is a separate task, so slow API calls don't delay
+        # the user-facing extraction completion state.
+        try:
+            index_document_task.delay(document.pk)
+        except Exception:
+            logger.exception("Could not queue embedding indexing for document %s", document.pk)
+        logger.info("Document %s processed successfully", document.pk)
+        return {"document_id": document.pk, "needs_review": needs_review}
 
     except Document.DoesNotExist:
-        logger.warning(f"Document {doc_id} not found during background processing")
-    except Exception as e:
-        logger.exception(f"Background OCR failed for doc {doc_id}")
-        try:
-            Document.objects.filter(id=doc_id).update(
-                processed=False,
-                error_message=str(e)[:500],
-                extracted_data={},
-                processed_at=timezone.now(),
-            )
-        except Exception as update_error:
-            logger.error(f"Failed to update document {doc_id} after error: {update_error}")
+        logger.warning("Document %s disappeared before processing", document_id)
+        return {"document_id": document_id, "status": "missing"}
+    except Exception as exc:
+        logger.exception("Document processing failed for %s", document_id)
+        if document:
+            document.processed = False
+            document.processing_status = "failed"
+            document.processing_progress = 100
+            document.processing_message = "Processing failed"
+            document.error_message = str(exc)[:500]
+            document.processed_at = timezone.now()
+            document.save()
+        raise
+
+
+@shared_task(name="core.tasks.index_document_task")
+def index_document_task(document_id: int):
+    """Create source-aware embeddings for semantic document Q&A."""
+    from .embeddings import index_document
+    try:
+        count = index_document(document_id)
+        logger.info("Indexed %s chunks for document %s", count, document_id)
+        return {"document_id": document_id, "chunks": count}
+    except Document.DoesNotExist:
+        return {"document_id": document_id, "chunks": 0, "status": "missing"}
+    except Exception:
+        logger.exception("Semantic indexing failed for document %s", document_id)
+        return {"document_id": document_id, "status": "failed"}
+
+
+def _parse_expiry(value):
+    try:
+        return date_parser.parse(str(value), dayfirst=True, fuzzy=True).date()
+    except (ParserError, ValueError, TypeError, OverflowError):
+        return None
+
+
+@shared_task(name="core.tasks.send_expiry_reminders")
+def send_expiry_reminders():
+    """Send idempotent 30/7/1-day email reminders for passports and licences."""
+    today = timezone.localdate()
+    sent = 0
+    checked = 0
+    target_types = {"passport", "driving_license"}
+    expiry_hints = ("expiry", "expiration", "valid until", "valid till", "validity", "expires on")
+    for document in Document.objects.filter(processed=True, doc_type__in=target_types).select_related("user"):
+        for page in (document.display_data or {}).values():
+            if not isinstance(page, dict):
+                continue
+            for field_name, field_value in page.items():
+                if str(field_name).startswith("_") or not field_value or not any(h in str(field_name).lower() for h in expiry_hints):
+                    continue
+                checked += 1
+                expiry_date = _parse_expiry(field_value)
+                if not expiry_date:
+                    continue
+                days_left = (expiry_date - today).days
+                if days_left not in (30, 7, 1) or not document.user.email:
+                    continue
+                try:
+                    log, created = ExpiryReminderLog.objects.get_or_create(
+                        document=document,
+                        field_name=str(field_name)[:160],
+                        expiry_date=expiry_date,
+                        days_before=days_left,
+                    )
+                except IntegrityError:
+                    created = False
+                if not created:
+                    continue
+                subject = f"Reminder: {document.get_doc_type_display()} expires in {days_left} day(s)"
+                body = (
+                    f"Hello {document.user.get_short_name() or document.user.username},\n\n"
+                    f"Your {document.get_doc_type_display()} has an expiry date of "
+                    f"{expiry_date:%d %b %Y}. Please check the issuing authority's renewal process.\n\n"
+                    "This is an automated reminder from Ask Me. Verify all details with the issuing authority."
+                )
+                try:
+                    send_mail(subject, body, settings.DEFAULT_FROM_EMAIL or None, [document.user.email], fail_silently=False)
+                    sent += 1
+                except Exception:
+                    log.delete()  # permit retry on the next scheduled run
+                    logger.exception("Expiry reminder email failed for document %s", document.pk)
+    return {"checked_fields": checked, "sent": sent}
