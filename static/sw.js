@@ -1,5 +1,5 @@
 // static/sw.js - Service Worker for offline support
-const CACHE_NAME = 'ask-me-v4'; // bumped: v3 accidentally precached a redirected
+const CACHE_NAME = 'ask-me-v5'; // bumped: v3 accidentally precached a redirected
 // response for "/" (login-gated route -> 302 -> login page), which Chrome
 // refuses to replay for navigation requests (net::ERR_FAILED for everyone).
 // Bumping the cache name forces activate() below to delete that poisoned
@@ -15,6 +15,7 @@ const STATIC_ASSETS = [
   '/static/img/ASK_ME_Logo.png',
 
   // Core app / offline-storage scripts
+  '/static/css/askme-ui.css',
   '/static/js/csrf.js',
   '/static/js/db.js',
   '/static/js/pwa.js',
@@ -27,7 +28,7 @@ const STATIC_ASSETS = [
 
   'https://cdn.tailwindcss.com',
   'https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css',
-  'https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400;14..32,500;14..32,600;14..32,700;14..32,800&display=swap'
+  'https://fonts.googleapis.com/css2?family=Newsreader:opsz,wght@6..72,500;6..72,600;6..72,700&family=Public+Sans:wght@400;500;600;700&display=swap'
 ];
 
 // Install event - cache static assets

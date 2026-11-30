@@ -14,25 +14,25 @@
     </div>
 </div>
 
-<main class="max-w-6xl mx-auto py-10 px-4">
-    <div class="bg-white dark:bg-[#1A1A1A] rounded-2xl shadow-xl p-8 transition-colors duration-300">
+<div class="max-w-6xl mx-auto py-10 px-4">
+    <div class="bg-white dark:bg-[#12152B] rounded-2xl shadow-xl p-8 transition-colors duration-300">
 
         <!-- ============================================================ -->
         <!-- HEADER -->
         <!-- ============================================================ -->
         <div class="text-center mb-8">
-            <h1 class="text-[20px] font-bold text-[#121416] dark:text-[#F8F9FA] mb-2 transition-colors duration-300">
+            <h1 class="text-[20px] font-bold text-[#0E1130] dark:text-[#F5F6FB] mb-2 transition-colors duration-300">
                 ✏️ Edit Document
             </h1>
-            <p class="text-[15px] text-[#495057] dark:text-[#ADB5BD] transition-colors duration-300">
+            <p class="text-[15px] text-[#444A6D] dark:text-[#9CA2C4] transition-colors duration-300">
                 {{ document.get_doc_type_display }} • Uploaded on {{ document.created_at|date:"M d, Y" }}
             </p>
             <div class="mt-4">
                 <span class="px-4 py-2 rounded-full text-[14px] font-medium transition-colors duration-300 
                     {% if document.user_edited_data %} 
-                        bg-[#0F9D58] text-white
+                        bg-[#1F9D6C] text-white
                     {% else %} 
-                        bg-[#1A73E8] text-white
+                        bg-[#4F5BD5] text-white
                     {% endif %}">
                     {% if document.user_edited_data %} ✏️ Editing previously saved data
                     {% else %} 📄 Editing extracted data {% endif %}
@@ -44,7 +44,7 @@
         <!-- ERROR BOX -->
         <!-- ============================================================ -->
         {% if form.errors %}
-        <div class="mb-6 p-4 rounded-xl bg-[#D93025] text-white text-[14px] leading-[1.5]">
+        <div class="mb-6 p-4 rounded-xl bg-[#D8453B] text-white text-[14px] leading-[1.5]">
             <strong>Please correct the following:</strong>
             <ul class="list-disc list-inside mt-2">
                 {% for field, errors in form.errors.items %}
@@ -70,7 +70,7 @@
         <!-- ============================================================ -->
         <!-- TABS -->
         <!-- ============================================================ -->
-        <div class="border-b border-[#E9ECEF] dark:border-[#2A2A2A] mb-6 flex gap-6 transition-colors duration-300">
+        <div class="border-b border-[#E3E6F3] dark:border-[#1F2344] mb-6 flex gap-6 transition-colors duration-300">
             <button id="visual-tab" class="tab-btn active">🎨 Visual Editor</button>
             <button id="json-tab" class="tab-btn">⚙️ JSON Editor</button>
         </div>
@@ -85,11 +85,11 @@
 
                 <!-- Page Selector -->
                 <div class="mb-6">
-                    <label class="block text-[14px] font-semibold text-[#212529] dark:text-[#E0E0E0] mb-2 transition-colors duration-300">
+                    <label class="block text-[14px] font-semibold text-[#1A1D3A] dark:text-[#E3E5F6] mb-2 transition-colors duration-300">
                         Select Page
                     </label>
                     <select id="page-selector" 
-                            class="w-full p-3 border border-[#E9ECEF] dark:border-[#2A2A2A] rounded-xl bg-white dark:bg-[#121212] text-[#212529] dark:text-[#E0E0E0] focus:ring-2 focus:ring-[#1A73E8] focus:border-transparent outline-none transition-all duration-200">
+                            class="w-full p-3 border border-[#E3E6F3] dark:border-[#1F2344] rounded-xl bg-white dark:bg-[#0B0D1C] text-[#1A1D3A] dark:text-[#E3E5F6] focus:ring-2 focus:ring-[#4F5BD5] focus:border-transparent outline-none transition-all duration-200">
                     </select>
                 </div>
 
@@ -98,7 +98,7 @@
                     <input type="text" 
                            id="field-search" 
                            placeholder="🔍 Search field..." 
-                           class="w-full p-3 border border-[#E9ECEF] dark:border-[#2A2A2A] rounded-xl bg-white dark:bg-[#121212] text-[#212529] dark:text-[#E0E0E0] placeholder-[#ADB5BD] dark:placeholder-[#6C757D] focus:ring-2 focus:ring-[#1A73E8] focus:border-transparent outline-none transition-all duration-200" />
+                           class="w-full p-3 border border-[#E3E6F3] dark:border-[#1F2344] rounded-xl bg-white dark:bg-[#0B0D1C] text-[#1A1D3A] dark:text-[#E3E5F6] placeholder-[#9CA2C4] dark:placeholder-[#686E90] focus:ring-2 focus:ring-[#4F5BD5] focus:border-transparent outline-none transition-all duration-200" />
                 </div>
 
                 <!-- Fields Container -->
@@ -107,7 +107,7 @@
                 <!-- Add Button -->
                 <button type="button" 
                         id="add-field-btn" 
-                        class="mt-6 w-full py-3 bg-[#0F9D58] hover:bg-[#0D8B4F] text-white rounded-xl font-semibold transition-all duration-200 shadow-md hover:shadow-lg active:scale-95">
+                        class="mt-6 w-full py-3 bg-[#1F9D6C] hover:bg-[#0D8B4F] text-white rounded-xl font-semibold transition-all duration-200 shadow-md hover:shadow-lg active:scale-95">
                     ➕ Add New Field
                 </button>
             </form>
@@ -119,13 +119,13 @@
         <div id="json-editor" class="hidden">
             <form method="POST">
                 {% csrf_token %}
-                <label class="block font-semibold text-[#212529] dark:text-[#E0E0E0] mb-2 transition-colors duration-300">
+                <label class="block font-semibold text-[#1A1D3A] dark:text-[#E3E5F6] mb-2 transition-colors duration-300">
                     Edit JSON Data
                 </label>
                 <textarea name="user_edited_data" 
-                          class="w-full p-3 border border-[#E9ECEF] dark:border-[#2A2A2A] rounded-xl bg-white dark:bg-[#121212] text-[#212529] dark:text-[#E0E0E0] focus:ring-2 focus:ring-[#1A73E8] focus:border-transparent outline-none transition-all duration-200 font-mono text-[14px]" 
+                          class="w-full p-3 border border-[#E3E6F3] dark:border-[#1F2344] rounded-xl bg-white dark:bg-[#0B0D1C] text-[#1A1D3A] dark:text-[#E3E5F6] focus:ring-2 focus:ring-[#4F5BD5] focus:border-transparent outline-none transition-all duration-200 font-mono text-[14px]" 
                           rows="10">{{ form.user_edited_data.value|default:"" }}</textarea>
-                <p class="text-[13px] text-[#6C757D] dark:text-[#6C757D] mt-2">Ensure valid JSON format.</p>
+                <p class="text-[13px] text-[#686E90] dark:text-[#686E90] mt-2">Ensure valid JSON format.</p>
             </form>
         </div>
 
@@ -135,35 +135,35 @@
         <!-- ============================================================ -->
         <div class="text-center py-16">
             <div class="text-6xl mb-4">📭</div>
-            <p class="text-[15px] text-[#6C757D] dark:text-[#6C757D]">No extracted data available.</p>
+            <p class="text-[15px] text-[#686E90] dark:text-[#686E90]">No extracted data available.</p>
         </div>
         {% endif %}
 
         <!-- ============================================================ -->
         <!-- FOOTER ACTIONS -->
         <!-- ============================================================ -->
-        <div class="flex flex-col sm:flex-row justify-between items-center gap-4 mt-10 pt-6 border-t border-[#E9ECEF] dark:border-[#2A2A2A] transition-colors duration-300">
+        <div class="flex flex-col sm:flex-row justify-between items-center gap-4 mt-10 pt-6 border-t border-[#E3E6F3] dark:border-[#1F2344] transition-colors duration-300">
             <a href="{% url 'core:document_detail' document.pk %}" 
-               class="px-6 py-3 bg-[#6C757D] hover:bg-[#5A6268] text-white rounded-xl font-medium transition-all duration-200 shadow-md hover:shadow-lg active:scale-95">
+               class="px-6 py-3 bg-[#686E90] hover:bg-[#555B7D] text-white rounded-xl font-medium transition-all duration-200 shadow-md hover:shadow-lg active:scale-95">
                 ← Cancel
             </a>
             <div class="flex gap-4">
                 <button type="button" 
                         onclick="formatJSON()" 
-                        class="px-6 py-3 bg-[#1A73E8] hover:bg-[#1557B0] text-white rounded-xl font-medium transition-all duration-200 shadow-md hover:shadow-lg active:scale-95">
+                        class="px-6 py-3 bg-[#4F5BD5] hover:bg-[#3E49BA] text-white rounded-xl font-medium transition-all duration-200 shadow-md hover:shadow-lg active:scale-95">
                     🔧 Format JSON
                 </button>
                 <button type="submit" 
                         id="saveChangesBtn"
                         form="visual-form" 
-                        class="px-6 py-3 bg-[#1A73E8] hover:bg-[#1557B0] text-white rounded-xl font-semibold transition-all duration-200 shadow-md hover:shadow-lg active:scale-95">
+                        class="px-6 py-3 bg-[#4F5BD5] hover:bg-[#3E49BA] text-white rounded-xl font-semibold transition-all duration-200 shadow-md hover:shadow-lg active:scale-95">
                     💾 Save Changes
                 </button>
             </div>
         </div>
         <div id="saveStatus" class="mt-4 hidden"></div>
     </div>
-</main>
+</div>
 
 <!-- ============================================================ -->
 <!-- STYLES -->
@@ -174,29 +174,29 @@
         padding: 10px 20px;
         font-weight: 600;
         font-size: 15px;
-        color: #6C757D;
+        color: #686E90;
         border-bottom: 2px solid transparent;
         cursor: pointer;
         transition: all 0.2s ease;
         background: none;
-        font-family: 'Inter', system-ui, sans-serif;
+        font-family: 'Public Sans', system-ui, sans-serif;
     }
     .tab-btn:hover {
-        color: #212529;
+        color: #1A1D3A;
     }
     .tab-btn.active {
-        color: #1A73E8;
-        border-bottom-color: #1A73E8;
+        color: #4F5BD5;
+        border-bottom-color: #4F5BD5;
     }
     .dark .tab-btn {
-        color: #ADB5BD;
+        color: #9CA2C4;
     }
     .dark .tab-btn:hover {
-        color: #E0E0E0;
+        color: #E3E5F6;
     }
     .dark .tab-btn.active {
-        color: #1A73E8;
-        border-bottom-color: #1A73E8;
+        color: #4F5BD5;
+        border-bottom-color: #4F5BD5;
     }
 
     /* Field Row */
@@ -209,40 +209,40 @@
         transition: background-color 0.2s ease;
     }
     .field-row:hover {
-        background-color: #F8F9FA;
+        background-color: #F5F6FB;
     }
     .dark .field-row:hover {
-        background-color: #121212;
+        background-color: #0B0D1C;
     }
 
     .field-input {
         flex: 1;
         padding: 10px 14px;
-        border: 1px solid #E9ECEF;
+        border: 1px solid #E3E6F3;
         border-radius: 8px;
         background: #FFFFFF;
-        color: #212529;
+        color: #1A1D3A;
         font-size: 14px;
         transition: all 0.2s ease;
-        font-family: 'Inter', system-ui, sans-serif;
+        font-family: 'Public Sans', system-ui, sans-serif;
     }
     .field-input:focus {
         outline: none;
-        border-color: #1A73E8;
+        border-color: #4F5BD5;
         box-shadow: 0 0 0 3px rgba(26, 115, 232, 0.2);
     }
     .dark .field-input {
-        background: #121212;
-        border-color: #2A2A2A;
-        color: #E0E0E0;
+        background: #0B0D1C;
+        border-color: #1F2344;
+        color: #E3E5F6;
     }
     .dark .field-input:focus {
-        border-color: #1A73E8;
+        border-color: #4F5BD5;
         box-shadow: 0 0 0 3px rgba(26, 115, 232, 0.3);
     }
 
     .delete-btn {
-        background: #D93025;
+        background: #D8453B;
         color: white;
         border-radius: 8px;
         padding: 10px 14px;
@@ -253,7 +253,7 @@
         flex-shrink: 0;
     }
     .delete-btn:hover {
-        background: #C62828;
+        background: #B93228;
         transform: scale(1.05);
     }
 

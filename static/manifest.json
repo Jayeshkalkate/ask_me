@@ -5,8 +5,8 @@
   "start_url": "/",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#f8fafc",
-  "theme_color": "#4f46e5",
+  "background_color": "#F5F6FB",
+  "theme_color": "#4F5BD5",
   "categories": ["productivity", "utilities", "business"],
   "icons": [
     {"src": "/static/img/icons/icon-72x72.png", "sizes": "72x72", "type": "image/png", "purpose": "any maskable"},
