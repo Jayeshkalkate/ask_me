@@ -5,6 +5,8 @@ import base64
 import os
 import zipfile
 import io
+import tempfile
+from shutil import copyfileobj
 from datetime import timedelta
 from typing import Dict, List, Any, Optional
 
@@ -35,6 +37,8 @@ from .models import (
     convert_numpy,
     validate_file_size,
     validate_file_extension,
+    validate_file_content,
+    DocumentRevisionConflict,
 )
 from .forms import DocumentEditForm
 from .ai_utils import detect_document_type, extract_structured_data, generic_extraction
@@ -62,6 +66,7 @@ def homepage(request):
     context = {
         "recent_docs": recent_docs,
         "processed_documents": total_processed,
+        "ai_provider_ready": settings.DEBUG or settings.AI_PROVIDER_APPROVED_FOR_PERSONAL_DATA,
     }
     return render(request, "index.html", context)
 
@@ -125,6 +130,9 @@ def document_library(request):
 def upload_document(request):
     """Handle single document upload with background processing."""
     if request.method == "POST":
+        if not settings.DEBUG and not settings.AI_PROVIDER_APPROVED_FOR_PERSONAL_DATA:
+            messages.error(request, "Uploads are disabled until the administrator confirms that the configured AI provider's terms are suitable for personal documents.")
+            return redirect("core:upload")
         if request.POST.get("confirm_ai_processing") != "1":
             messages.error(request, "Please review and accept the AI processing notice before uploading.")
             return redirect("core:upload")
@@ -141,12 +149,16 @@ def upload_document(request):
         try:
             validate_file_size(uploaded_file)
             validate_file_extension(uploaded_file)
+            validate_file_content(uploaded_file)
         except ValidationError as e:
             for msg in e.messages:
                 messages.error(request, msg)
             return redirect("core:upload")
 
         doc_type = request.POST.get("doc_type", "other_document")
+        if doc_type not in {key for key, _label in Document.DOC_TYPES}:
+            messages.error(request, "Please choose a supported document type.")
+            return redirect("core:upload")
 
         document = Document.objects.create(
             user=request.user,
@@ -170,15 +182,17 @@ def upload_document(request):
             messages.error(request, "The document was saved, but the processing queue is unavailable. Please try again later.")
         return redirect("core:document_detail", pk=document.pk)
 
-    return render(request, "upload_document.html")
+    return render(request, "upload_document.html", {
+        "ai_provider_ready": settings.DEBUG or settings.AI_PROVIDER_APPROVED_FOR_PERSONAL_DATA,
+    })
 
 
 # ============================================================
 #  DOCUMENT DETAIL
 # ============================================================
-def _build_pages_data(document):
-    """Shared helper: turn a Document's display_data into template-ready page dicts.
-    Used by both document_detail (owner view) and view_shared_document (public view)."""
+def _build_pages_data(document, mask_sensitive=False):
+    """Build template-ready fields, optionally masking identifiers for public shares."""
+    from .templatetags.privacy_tags import is_sensitive_field, mask_sensitive_value
     pages_data = []
     display_data = document.display_data
     if display_data:
@@ -188,7 +202,11 @@ def _build_pages_data(document):
                 # Skip internal keys
                 page_confidence = (document.field_confidence or {}).get(page_key, {})
                 fields = [
-                    (k, v, round(float(page_confidence.get(k, 0)) * 100))
+                    (
+                        k,
+                        mask_sensitive_value(v, k) if mask_sensitive and is_sensitive_field(k) else v,
+                        round(float(page_confidence.get(k, 0)) * 100),
+                    )
                     for k, v in page_data.items()
                     if k not in INTERNAL_KEYS and not k.startswith("_")
                 ]
@@ -250,15 +268,33 @@ def edit_document(request, pk):
     """Edit document JSON data."""
     document = get_object_or_404(Document, pk=pk, user=request.user)
 
+    if request.method == "POST" and request.POST.get("reset_to_extracted") == "1":
+        expected_revision = request.POST.get("expected_revision")
+        if expected_revision in (None, ""):
+            messages.error(request, "The document revision is missing. Reload the editor before resetting.")
+            return redirect("core:edit_document", pk=document.pk)
+        try:
+            document.reset_to_extracted(expected_revision=expected_revision)
+            messages.success(request, "Original extracted values restored. Your previous corrections were removed.")
+            return redirect("core:document_detail", pk=document.pk)
+        except (DocumentRevisionConflict, ValueError, TypeError):
+            messages.error(request, "This document changed on another device. Reload it before resetting.")
+            return redirect("core:edit_document", pk=document.pk)
+
     if request.method == "POST":
         form = DocumentEditForm(request.POST, instance=document)
         if form.is_valid():
             user_edited_data = form.cleaned_data["user_edited_data"]
-            document.update_user_data(user_edited_data)
-            messages.success(
-                request,
-                "✅ Document data updated successfully! Original extracted data has been replaced."
-            )
+            expected_revision = request.POST.get("expected_revision")
+            if expected_revision in (None, ""):
+                messages.error(request, "The document revision is missing. Reload the editor before saving.")
+                return redirect("core:edit_document", pk=document.pk)
+            try:
+                document.update_user_data(user_edited_data, expected_revision=expected_revision)
+            except (DocumentRevisionConflict, ValueError, TypeError):
+                messages.error(request, "This document changed on another device. Reload the latest version before saving your edits.")
+                return redirect("core:edit_document", pk=document.pk)
+            messages.success(request, "Document corrections saved. The original extraction is preserved and can be restored.")
             return redirect("core:document_detail", pk=document.pk)
         else:
             messages.error(request, "❌ Please correct the errors below.")
@@ -298,7 +334,13 @@ def reprocess_document(request, pk):
     document = get_object_or_404(Document, pk=pk, user=request.user)
 
     if request.method == "POST":
+        if not settings.DEBUG and not settings.AI_PROVIDER_APPROVED_FOR_PERSONAL_DATA:
+            messages.error(request, "Reprocessing is disabled until the administrator approves the configured AI provider for personal documents.")
+            return redirect("core:document_detail", pk=document.pk)
         new_doc_type = request.POST.get("doc_type", document.doc_type)
+        if new_doc_type not in {key for key, _label in Document.DOC_TYPES}:
+            messages.error(request, "Please choose a supported document type.")
+            return redirect("core:reprocess_document", pk=document.pk)
         document.doc_type = new_doc_type or document.doc_type
         document.processed = False
         document.processing_status = "queued"
@@ -510,11 +552,13 @@ def _handle_chat_query(request, user_message, conversation_id, redact_sensitive=
     # Exact deterministic field lookup above remains local and takes priority.
     # ------------------------------------------------------------------
     semantic_results = []
-    try:
-        from .embeddings import semantic_search
-        semantic_results = semantic_search(request.user, user_message, limit=6, redact_sensitive=redact_sensitive)
-    except Exception:
-        logger.exception("Semantic retrieval failed; trying lexical fallback")
+    external_ai_allowed = settings.DEBUG or settings.AI_PROVIDER_APPROVED_FOR_PERSONAL_DATA
+    if external_ai_allowed:
+        try:
+            from .embeddings import semantic_search
+            semantic_results = semantic_search(request.user, user_message, limit=6, redact_sensitive=redact_sensitive)
+        except Exception:
+            logger.exception("Semantic retrieval failed; trying lexical fallback")
 
     if semantic_results:
         context_docs = []
@@ -552,14 +596,15 @@ def _handle_chat_query(request, user_message, conversation_id, redact_sensitive=
                 "url": reverse("core:document_detail", kwargs={"pk": document.pk}),
             })
         ai_answer = None
-        try:
-            ai_question = user_message
-            if redact_sensitive:
-                from .privacy import redact_sensitive_text
-                ai_question = redact_sensitive_text(user_message)
-            ai_answer = ai_chat.generate_ai_answer(ai_question, context_docs)
-        except Exception:
-            logger.exception("RAG answer generation failed")
+        if external_ai_allowed:
+            try:
+                ai_question = user_message
+                if redact_sensitive:
+                    from .privacy import redact_sensitive_text
+                    ai_question = redact_sensitive_text(user_message)
+                ai_answer = ai_chat.generate_ai_answer(ai_question, context_docs)
+            except Exception:
+                logger.exception("RAG answer generation failed")
         if ai_answer:
             return JsonResponse({
                 "response": ai_answer,
@@ -716,6 +761,8 @@ def handle_base64_upload(request):
     """Accept a base64 upload and queue extraction in Celery (never inline)."""
     if request.method != "POST":
         return JsonResponse({"error": "Method not allowed"}, status=405)
+    if not settings.DEBUG and not settings.AI_PROVIDER_APPROVED_FOR_PERSONAL_DATA:
+        return JsonResponse({"error": "AI processing is disabled until the administrator approves the configured provider for personal documents."}, status=503)
     try:
         data = json.loads(request.body)
         data_uri = data.get("file", "")
@@ -756,11 +803,15 @@ def handle_base64_upload(request):
     try:
         validate_file_size(upload)
         validate_file_extension(upload)
+        validate_file_content(upload)
     except ValidationError as exc:
         return JsonResponse({"error": " ".join(exc.messages)}, status=400)
 
+    if doc_type not in {key for key, _label in Document.DOC_TYPES}:
+        return JsonResponse({"error": "Unsupported document type."}, status=400)
+
     document = Document.objects.create(
-        user=request.user, file=upload, doc_type=doc_type or "other_document",
+        user=request.user, file=upload, doc_type=doc_type,
         processed=False, processing_status="queued", processing_progress=0,
         processing_message="Waiting for a document worker",
     )
@@ -800,10 +851,19 @@ def analyze_document_quality(request, pk):
         return JsonResponse({"error": "Method not allowed"}, status=405)
 
     document = get_object_or_404(Document, pk=pk, user=request.user)
+    if not document.file:
+        return JsonResponse({"error": "Original file is unavailable."}, status=404)
+    if document.file_extension not in {".jpg", ".jpeg", ".png", ".tif", ".tiff"}:
+        return JsonResponse({"error": "Image quality analysis is available for image documents only."}, status=400)
+    temp_path = None
     try:
+        with tempfile.NamedTemporaryFile(prefix="askme-quality-", suffix=document.file_extension, delete=False) as temp_file:
+            temp_path = temp_file.name
+            with document.file.open("rb") as source:
+                copyfileobj(source, temp_file)
         analyzer = DocumentAnalyzer()
-        quality_scores = analyzer.calculate_image_quality_score(document.file.path)
-        is_blurry, blur_score = is_image_blurry(document.file.path)
+        quality_scores = analyzer.calculate_image_quality_score(temp_path)
+        is_blurry, blur_score = is_image_blurry(temp_path)
 
         recommendations = []
         if is_blurry or quality_scores.get("blur_score", 0) < 0.3:
@@ -824,8 +884,14 @@ def analyze_document_quality(request, pk):
             "recommendations": recommendations,
         })
     except Exception as e:
-        logger.error(f"Quality analysis failed: {e}")
-        return JsonResponse({"error": str(e)}, status=500)
+        logger.error("Quality analysis failed: %s", e)
+        return JsonResponse({"error": "Quality analysis failed."}, status=500)
+    finally:
+        if temp_path:
+            try:
+                os.remove(temp_path)
+            except OSError:
+                logger.warning("Could not remove temporary quality-analysis file %s", temp_path)
 
 
 # ============================================================
@@ -886,10 +952,15 @@ def export_documents(request):
         for document in documents:
             folder = f"document_{document.id}"
 
-            # Original uploaded file
-            if document.file and os.path.exists(document.file.path):
+            # Original uploaded file: use Django's storage API so local and
+            # remote backends (for example Cloudinary) behave consistently.
+            if document.file:
                 original_name = os.path.basename(document.file.name)
-                zip_file.write(document.file.path, arcname=f"{folder}/{original_name}")
+                try:
+                    with document.file.open("rb") as original_file:
+                        zip_file.writestr(f"{folder}/{original_name}", original_file.read())
+                except (FileNotFoundError, OSError):
+                    logger.warning("Original file missing during export for document %s", document.pk)
 
             # Human-readable summary of the extracted/edited data
             summary_lines = [
@@ -911,15 +982,65 @@ def export_documents(request):
 
             zip_file.writestr(f"{folder}/summary.txt", "\n".join(summary_lines))
 
-            # Raw structured data as JSON, for anyone who wants to re-import it
+            # Structured export keeps the original extraction separate from
+            # user corrections so a later import/reset can preserve provenance.
+            structured_payload = {
+                "schema_version": 1,
+                "document": {
+                    "id": document.pk,
+                    "type": document.doc_type,
+                    "type_display": document.get_doc_type_display(),
+                    "filename": document.original_filename or document.file_name,
+                    "created_at": document.created_at.isoformat() if document.created_at else None,
+                    "updated_at": document.updated_at.isoformat() if document.updated_at else None,
+                    "revision": document.revision,
+                    "processing_status": document.processing_status,
+                    "needs_review": document.needs_review,
+                },
+                "extraction": {
+                    "raw_text": document.extracted_text or "",
+                    "fields": convert_numpy(document.ai_extracted_json or document.extracted_data or {}),
+                },
+                "corrections": convert_numpy(document.user_edited_data or {}),
+                "current_fields": convert_numpy(display_data),
+                "field_confidence": convert_numpy(document.field_confidence or {}),
+            }
             zip_file.writestr(
                 f"{folder}/data.json",
-                json.dumps(convert_numpy(display_data), indent=2, default=str),
+                json.dumps(structured_payload, ensure_ascii=False, indent=2, default=str),
             )
 
     zip_buffer.seek(0)
     response = HttpResponse(zip_buffer.getvalue(), content_type="application/zip")
     response["Content-Disposition"] = 'attachment; filename="ask_me_documents_export.zip"'
+    response["Cache-Control"] = "private, no-store"
+    response["X-Content-Type-Options"] = "nosniff"
+    return response
+
+
+# ============================================================
+#  AUTHENTICATED ORIGINAL DOCUMENT PREVIEW
+# ============================================================
+@login_required
+def document_file_preview(request, pk):
+    """Stream the source file only to its authenticated owner."""
+    from django.http import FileResponse, Http404
+    import mimetypes
+
+    document = get_object_or_404(Document, pk=pk, user=request.user)
+    if not document.file:
+        raise Http404("No source document is available.")
+    content_type, _encoding = mimetypes.guess_type(document.file.name)
+    if content_type not in {"application/pdf", "image/jpeg", "image/png", "image/tiff"}:
+        content_type = "application/octet-stream"
+    try:
+        source = document.file.open("rb")
+    except (FileNotFoundError, OSError):
+        raise Http404("The source document is unavailable.")
+    response = FileResponse(source, content_type=content_type, as_attachment=False,
+                            filename=os.path.basename(document.file.name))
+    response["X-Content-Type-Options"] = "nosniff"
+    response["Cache-Control"] = "private, no-store"
     return response
 
 
@@ -939,6 +1060,41 @@ def document_processing_status(request, pk):
         "error": document.error_message or "",
         "detail_url": reverse("core:document_detail", kwargs={"pk": document.pk}),
     })
+
+
+@login_required
+def export_document_json(request, pk):
+    """Download the selected document's original extraction and corrections."""
+    document = get_object_or_404(Document, pk=pk, user=request.user)
+    payload = {
+        "schema_version": 1,
+        "document": {
+            "id": document.pk,
+            "type": document.doc_type,
+            "type_display": document.get_doc_type_display(),
+            "filename": document.original_filename or document.file_name,
+            "created_at": document.created_at.isoformat() if document.created_at else None,
+            "updated_at": document.updated_at.isoformat() if document.updated_at else None,
+            "revision": document.revision,
+            "processing_status": document.processing_status,
+            "needs_review": document.needs_review,
+        },
+        "extraction": {
+            "raw_text": document.extracted_text or "",
+            "fields": convert_numpy(document.ai_extracted_json or document.extracted_data or {}),
+        },
+        "corrections": convert_numpy(document.user_edited_data or {}),
+        "current_fields": convert_numpy(document.display_data or {}),
+        "field_confidence": convert_numpy(document.field_confidence or {}),
+    }
+    response = HttpResponse(
+        json.dumps(payload, ensure_ascii=False, indent=2, default=str),
+        content_type="application/json; charset=utf-8",
+    )
+    response["Content-Disposition"] = f'attachment; filename="ask_me_document_{document.pk}.json"'
+    response["Cache-Control"] = "private, no-store"
+    response["X-Content-Type-Options"] = "nosniff"
+    return response
 
 
 # ============================================================
@@ -998,6 +1154,8 @@ def export_document_pdf(request, pk):
     pdf.build(story)
     response = HttpResponse(buffer.getvalue(), content_type="application/pdf")
     response["Content-Disposition"] = f'attachment; filename="ask_me_document_{document.pk}.pdf"'
+    response["Cache-Control"] = "private, no-store"
+    response["X-Content-Type-Options"] = "nosniff"
     return response
 
 
@@ -1098,7 +1256,10 @@ def view_shared_document(request, token):
 
     share_link.register_view()
     document = share_link.document
-    pages_data = _build_pages_data(document)
+    # Public bearer links never reveal recognized high-risk identifiers by
+    # default. This is a conservative display layer, not a substitute for
+    # reviewing the remaining fields before sharing.
+    pages_data = _build_pages_data(document, mask_sensitive=True)
 
     return render(request, "shared_document_view.html", {
         "document": document,

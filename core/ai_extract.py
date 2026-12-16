@@ -1,7 +1,7 @@
 # core/ai_extract.py
 """
-Free AI-based document text + STRUCTURED FIELD extraction using Google
-Gemini's free API tier.
+AI-based document text + STRUCTURED FIELD extraction using the configured
+Google Gemini API.
 
 This replaces the old Tesseract + OpenCV OCR pipeline in core/ocr_utils.py
 (process_document_file_enhanced), which needed a system-level Tesseract
@@ -65,14 +65,10 @@ GEMINI_MODEL = "gemini-flash-latest"  # Google's rolling alias for "whatever
 # so this keeps working across model retirements instead of pointing at a
 # dated model name (e.g. gemini-1.5-flash) that eventually gets shut down
 # and starts returning 404 on every request.
-# The free tier of gemini-flash-latest occasionally returns 503 "model
-# overloaded" during peak traffic. If retrying that exact model doesn't
-# clear up, fall back to a second free-tier-eligible model before giving
-# up entirely, rather than surfacing the 503 straight to the user.
-# The free tier of gemini-flash-latest occasionally returns 503 "model
-# overloaded" during peak traffic. If retrying that exact model doesn't
-# clear up, fall back to a second free-tier-eligible model before giving
-# up entirely, rather than surfacing the 503 straight to the user.
+# Provider capacity errors can be transient. If retrying the primary model
+# does not clear the error, try a configured-compatible fallback model.
+# Provider capacity errors can be transient. If retrying the primary model
+# does not clear the error, try a configured-compatible fallback model.
 # NOTE: this used to list "gemini-2.0-flash" - Google retired that model
 # on 2026-06-01, so every fallback attempt was hitting a guaranteed 404
 # instead of actually providing redundancy. "gemini-flash-lite-latest" is
@@ -141,9 +137,8 @@ def _call_gemini(api_key: str, parts: list, generation_config: dict) -> Dict:
     meant to be transient per Google's own guidance, and in practice they
     often clear up within a couple of seconds. If the primary model is
     still unavailable after retrying, we additionally try each model in
-    GEMINI_MODEL_FALLBACKS in turn - the free tier's "gemini-flash-latest"
-    occasionally gets overloaded on its own even when other free-tier
-    models are fine, so this meaningfully reduces user-visible failures.
+    GEMINI_MODEL_FALLBACKS in turn. Availability and rate limits depend on the
+    configured model and provider account.
     """
     payload = {
         "contents": [{"parts": parts}],
@@ -346,7 +341,7 @@ def extract_document_ai(
 ) -> Dict:
     """
     Extract text (and, when doc_type is a known type, exact predefined
-    structured fields) from a document using Gemini's free tier.
+    structured fields) from a document using the configured Gemini API.
 
     `auto_detect` is accepted for drop-in compatibility with the old
     process_document_file_enhanced() signature; document-type auto-detection

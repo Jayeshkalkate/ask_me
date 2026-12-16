@@ -243,3 +243,29 @@ html.dark-mode .stamp { mix-blend-mode: normal; }
 
 /* ---------- Auth cards: stamp + calmer card ---------- */
 .auth-stamp { display: flex; justify-content: center; margin-bottom: 14px; }
+
+
+/* ---------- Document workspace interaction polish ---------- */
+.askme-document-card {
+  border-radius: var(--radius-lg);
+  transition: transform .2s var(--ease-out), box-shadow .2s var(--ease-out), border-color .2s ease;
+}
+@media (hover: hover) and (pointer: fine) {
+  .askme-document-card:hover { transform: translateY(-3px); box-shadow: var(--shadow-lift); }
+}
+.askme-document-card:focus-within { border-color: var(--ink-600); box-shadow: var(--shadow-focus); }
+.document-field-card {
+  border-radius: var(--radius-md);
+  transition: border-color .16s ease, background-color .16s ease, box-shadow .16s ease;
+}
+.document-field-card:focus-within { border-color: var(--ink-600); box-shadow: var(--shadow-focus); }
+:where(button, a, input, select, textarea, summary) { touch-action: manipulation; }
+:where(button, [role="button"], summary) { -webkit-tap-highlight-color: transparent; }
+:where(button, a, input, select, textarea, summary):focus-visible {
+  outline: 2px solid var(--accent-blue);
+  outline-offset: 3px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .askme-document-card, .document-field-card { transition: none !important; }
+  .askme-document-card:hover { transform: none !important; }
+}

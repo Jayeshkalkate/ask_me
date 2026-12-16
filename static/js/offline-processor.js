@@ -5,7 +5,7 @@
 // no client-side text extraction anymore. A file uploaded while offline is
 // simply saved to IndexedDB with processed=false and queued; as soon as
 // the app is back online, syncPendingDocuments() pushes it to the server,
-// which runs real AI extraction (Google Gemini's free tier — see
+// which runs extraction through the configured Gemini API (see
 // core/ai_extract.py) and returns structured data that gets written back
 // into the local record.
 //
@@ -87,6 +87,8 @@
                 synced: false,
                 processed_at: null,
                 created_at: now,
+                offline_id: (global.crypto && typeof global.crypto.randomUUID === 'function')
+                    ? global.crypto.randomUUID() : `offline-${Date.now()}-${Math.random().toString(16).slice(2)}`,
             };
 
             const saved = await this.storage.saveDocument(documentRecord);
@@ -117,13 +119,26 @@
             const doc = await this.storage.getDocument(id);
             if (!doc) throw new Error('Document not found locally');
 
-            doc.extracted_data = Object.assign({}, doc.extracted_data, {
-                page_1: Object.assign({}, (doc.extracted_data || {}).page_1, updatedFields),
-            });
-            doc.synced = false; // edits need to be re-synced
-
+            const wasSynced = doc.synced === true && !doc.file_blob;
+            const baseData = doc.user_edited_data || doc.extracted_data || {};
+            const nextData = JSON.parse(JSON.stringify(baseData));
+            nextData.page_1 = Object.assign({}, nextData.page_1 || {}, updatedFields);
+            doc.user_edited_data = nextData;
+            doc.sync_conflict = false;
             await this.storage.updateDocument(id, doc);
-            await this.storage.addPendingOperation('sync_document', { localId: id });
+
+            if (wasSynced) {
+                await this.storage.addPendingOperation('UPDATE_DOCUMENT', {
+                    id: doc.server_id || doc.id,
+                    localId: doc.id,
+                    expected_revision: Number(doc.revision || 1),
+                    data: { user_edited_data: nextData },
+                });
+            } else if (doc.file_blob) {
+                // The existing upload operation carries the updated local
+                // record; do not queue another upload or send a file-less one.
+                await this.storage.addPendingOperation('sync_document', { localId: id });
+            }
             return doc;
         }
 
@@ -172,6 +187,7 @@
                         formData.append('file', doc.file_blob, doc.file_name);
                     }
                     formData.append('doc_type', doc.doc_type);
+                    formData.append('offline_id', doc.offline_id || '');
                     formData.append('confirm_ai_processing', '1');
 
                     const response = await fetch(uploadUrl, {
@@ -188,8 +204,12 @@
                         if (serverDoc) {
                             // Merge the server's real AI-extracted data into the
                             // local record so it's searchable offline from now on.
+                            const localCorrections = doc.user_edited_data || {};
                             doc.extracted_text = serverDoc.extracted_text || doc.extracted_text;
                             doc.extracted_data = serverDoc.extracted_data || doc.extracted_data;
+                            doc.user_edited_data = localCorrections;
+                            doc.server_id = serverDoc.id;
+                            doc.revision = Number(serverDoc.revision || 1);
                             doc.doc_type = serverDoc.doc_type || doc.doc_type;
                             doc.processed = !!serverDoc.processed;
                             doc.processing_status = serverDoc.processing_status || 'queued';
@@ -200,12 +220,26 @@
                         } else {
                             // A 202 response means uploaded and queued, not extracted.
                             doc.processed = false;
+                            doc.server_id = serverDoc && serverDoc.id ? serverDoc.id : doc.server_id;
+                            doc.revision = Number(serverDoc && serverDoc.revision || doc.revision || 1);
                             doc.processing_status = 'queued';
                         }
 
                         doc.pending_ai_extraction = false;
                         doc.synced = true;
                         delete doc.file_blob; // no need to keep the raw file around once synced
+
+                        // If the user added/corrected fields while the upload
+                        // was waiting offline, upload the file first and then
+                        // queue those corrections against the new server ID.
+                        if (serverDoc && serverDoc.id !== undefined && localCorrections && Object.keys(localCorrections).length) {
+                            await this.storage.addPendingOperation('UPDATE_DOCUMENT', {
+                                id: serverDoc.id,
+                                localId: serverDoc.id,
+                                expected_revision: Number(doc.revision || 1),
+                                data: { user_edited_data: localCorrections },
+                            });
+                        }
 
                         if (serverDoc && serverDoc.id !== undefined && serverDoc.id !== doc.id) {
                             // The local record was keyed by an IndexedDB

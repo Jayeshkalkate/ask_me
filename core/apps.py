@@ -5,7 +5,6 @@ class CoreConfig(AppConfig):
     name = "core"
 
     def ready(self):
-        # Text extraction uses Google Gemini's free API tier (see
-        # core/ai_extract.py) via GEMINI_API_KEY in settings.py.
-        # No startup configuration needed here.
+        # Extraction and AI assistance use the configured provider API.
+        # Production provider approval and encryption are enforced in settings/views.
         pass

@@ -1,17 +1,12 @@
 # core/ai_chat.py
 """
-Free-tier AI chat layer for ASK_ME.
+Optional Gemini AI chat layer for ASK_ME.
 
-Uses Google Gemini's free API tier (no billing required) to generate real,
-conversational answers grounded ONLY in the user's own document data that the
-existing rapidfuzz-based matching in views.py already retrieved.
+Uses the configured Google Gemini API to generate answers grounded in the
+user's own document data already retrieved by the local matching layer.
 
-If GEMINI_API_KEY isn't set, the API call fails, or the response can't be
-parsed, every function here returns None - callers must fall back to the
-existing rule-based response logic so the chat feature never breaks even
-without an API key or if the free quota runs out.
-
-Get a free key (no credit card needed) at: https://aistudio.google.com/apikey
+If GEMINI_API_KEY is missing, the provider request fails, or the response
+cannot be parsed, callers fall back to local rule-based answers.
 """
 import json
 import logging
@@ -24,10 +19,10 @@ from django.conf import settings
 logger = logging.getLogger(__name__)
 
 GEMINI_MODEL = "gemini-flash-latest"  # rolling alias - see core/ai_extract.py comment
-# Same free-tier 503 "model overloaded" issue as core/ai_extract.py - try
-# a fallback model before giving up and falling back to rule-based chat.
-# Same free-tier 503 "model overloaded" issue as core/ai_extract.py - try
-# a fallback model before giving up and falling back to rule-based chat.
+# Provider capacity errors may be transient; try a fallback model before
+# returning control to the local rule-based chat path.
+# Provider capacity errors may be transient; try a fallback model before
+# returning control to the local rule-based chat path.
 # gemini-flash-lite-latest is a separate rolling alias with its own
 # capacity pool - see the longer note in core/ai_extract.py for why this
 # is NOT a dated model name like the old (now-retired, 404ing) fallback.

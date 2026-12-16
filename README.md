@@ -1,14 +1,14 @@
 # ASK_ME — Smart Document Intelligence Assistant
 
 ASK_ME is a Django-based document intelligence platform. Upload an ID card,
-certificate, marksheet, or other document; it's read by Google Gemini's
-free-tier vision API, turned into structured, searchable fields, and you can
-then ask it questions in plain English ("what's my date of birth?") and get
-the exact stored value back — no guessing, no paraphrasing.
+certificate, marksheet, or other document; the configured Google Gemini API
+extracts structured, searchable fields. Review and correct those fields, keep
+the original extraction, and ask questions about information in your library.
 
-It's built as an installable PWA with real offline support: documents queued
-while offline sync automatically once you're back online, and previously
-synced documents stay searchable with no network at all.
+It's an installable PWA with offline caching and upload queuing. A file queued
+while offline is sent to the server for extraction after connectivity returns;
+there is no active on-device OCR/AI extraction pipeline. Previously cached,
+synchronised documents can be searched locally on that device.
 
 **Live demo:** https://ask-me-smart-document-assistant.onrender.com
 
@@ -18,28 +18,28 @@ synced documents stay searchable with no network at all.
   Driving License, Vehicle RC, birth/marriage/death certificates, caste &
   income certificates, marksheets, GST certificates, invoices, and a generic
   "Other Document" catch-all — each with its own predefined field schema.
-- 🤖 **AI extraction via Google Gemini** (free tier, no billing) — reads
-  images and PDFs directly, no separate OCR step. For known document types it
+- 🤖 **AI extraction via the configured Google Gemini API** — reads images
+  and PDFs directly, no separate OCR step. For known document types it
   returns your exact predefined fields (schema-constrained JSON); for
   unrecognized documents it falls back to plain transcription plus a
   regex-based best-effort field guesser.
 - 💬 **Chat interface for your documents** — a deterministic exact-field
-  resolver answers direct questions ("my aadhaar number") with the literal
-  stored value first; a fuzzy content search (rapidfuzz) and an optional
-  Gemini-generated answer (grounded only in your own extracted data) cover
-  everything else.
-- 📱 **Offline-first PWA** — installable, with a service worker, IndexedDB
-  local storage, and background sync. Upload while offline and it queues
-  locally; ask questions offline and it searches whatever's already synced
-  to this device.
+  resolver answers direct questions ("my Aadhaar number") locally with the
+  stored value first. Fuzzy content search provides a local fallback; optional
+  provider-generated answers are only enabled after the operator's approval.
+- 📱 **Offline-capable PWA** — installable, with a service worker, account-
+  scoped IndexedDB cache, and a background operation queue. Offline uploads
+  wait for internet before server-side extraction; cached documents remain
+  available for local lookup.
 - ✏️ **Visual and JSON editors** for correcting extracted data, with edits
   tracked separately from the original AI extraction.
 - 🔗 **Expiring share links** for handing a single document to someone else
   without giving them account access.
-- 🔒 **At-rest encryption** for extracted document data (optional, key-gated)
-  and standard Django auth with per-user data isolation.
-- 🌓 **Dark/light mode**, mobile-view toggle, and a lightweight admin panel
-  for user management.
+- 🔒 **Production fail-closed encryption** for extracted database fields;
+  production startup requires a valid encryption key. Authenticated document
+  previews and account-scoped local caches are included.
+- 🌓 **Dark/light mode**, responsive desktop/mobile navigation, field-aware
+  identifier masking, and a lightweight admin panel for user management.
 
 ## Tech stack
 
@@ -47,7 +47,7 @@ synced documents stay searchable with no network at all.
 |---|---|
 | Backend | Django 5.1 |
 | Database | PostgreSQL in production (Render/Neon), SQLite for local dev |
-| Document AI | Google Gemini (`gemini-flash-latest`, free tier) via direct REST calls |
+| Document AI | Configurable Google Gemini API model via direct REST calls |
 | Fuzzy search | rapidfuzz |
 | File storage | Cloudinary (persists uploads across deploys — Render's free plan has no persistent disk) |
 | Background processing | Celery worker + Redis broker/backend; Celery Beat for daily expiry reminders |
@@ -56,13 +56,11 @@ synced documents stay searchable with no network at all.
 | Static files | WhiteNoise |
 | Deployment | Render.com (`render.yaml`), Docker + Docker Compose, GitHub Actions CI |
 
-> **Note on OCR:** this project used to run Tesseract + OpenCV locally
-> (`core/ocr_utils.py` still contains that pipeline). It's currently disabled
-> in favor of sending documents straight to Gemini, which needs no system
-> binary on the server and generally reads messy phone-camera scans better.
-> The old code is still there behind an `if pytesseract:` guard for anyone
-> who wants to re-enable a fully offline/no-API-key extraction path — see
-> [Re-enabling local OCR](#re-enabling-local-ocr-optional).
+> **Note on OCR:** current upload processing sends the source file to the
+> configured Gemini API from a Celery worker. The legacy Tesseract/OpenCV
+> helpers in `core/ocr_utils.py` are not wired into the current upload path.
+> Offline upload queuing is not offline OCR. Re-enabling local OCR requires
+> integration work, system packages and a tested deployment image.
 
 ## How extraction works
 
@@ -90,8 +88,8 @@ synced documents stay searchable with no network at all.
   `DATABASE_URL` isn't set); use PostgreSQL with the `vector` extension for
   indexed pgvector retrieval
 - Redis (required for Celery background tasks)
-- A free [Google AI Studio](https://aistudio.google.com/apikey) API key
-  (for document extraction and chat)
+- A Google AI Studio API key and a provider/service arrangement approved for
+  the intended document data and user audience (see the privacy gate below)
 - A free [Cloudinary](https://cloudinary.com) account (for persistent file
   storage — optional locally, required in production)
 
@@ -149,9 +147,10 @@ For a complete local stack (PostgreSQL + Redis + web + worker + Beat), use:
 ## Environment variables
 
 All read via `.env` (loaded with `python-dotenv`) or real environment
-variables in production. None are required just to boot the app locally —
-sensible defaults keep `runserver`/`collectstatic` working — but extraction,
-chat, email, and persistent storage won't work without their respective keys.
+variables in production. Copy `.env.example` to `.env` for local development.
+Production (`DEBUG=False`) fails to start unless a valid Fernet
+`DOCUMENT_ENCRYPTION_KEY` is supplied. The operator must separately approve
+the AI provider for personal-document processing; approval defaults to false.
 
 | Variable | Required | Purpose |
 |---|---|---|
@@ -165,11 +164,11 @@ chat, email, and persistent storage won't work without their respective keys.
 | `GEMINI_EMBEDDING_MODEL` | No | Defaults to `gemini-embedding-2`; used with the same Gemini API key for semantic search. |
 | `GEMINI_EMBEDDING_VERSION` | No | Version tag for model plus chunk/prompt format; bump it when those change, then run `python manage.py reindex_embeddings`. |
 | `REDACT_BEFORE_AI` | No | Defaults to `True`; masks common identifiers before chat and embedding calls. It does not redact original uploaded images before first extraction. |
-
-| `GEMINI_API_KEY` | **Yes** | Powers document extraction (`core/ai_extract.py`) and AI chat (`core/ai_chat.py`). Free, no card required, from [aistudio.google.com/apikey](https://aistudio.google.com/apikey). |
+| `GEMINI_API_KEY` | For AI features | Powers document extraction, embeddings and optional AI chat. Obtain it from [Google AI Studio](https://aistudio.google.com/apikey); pricing and terms depend on the service/tier you choose. |
+| `AI_PROVIDER_APPROVED_FOR_PERSONAL_DATA` | Production decision | Defaults to `False`. Set to `True` only after reviewing the exact provider product, tier, contractual terms, retention and intended use. When false, production uploads, extraction, external embeddings and AI-generated answers are disabled; local exact/fuzzy lookup remains available. |
 | `CLOUDINARY_URL` | Production | Persistent file storage. Without this, uploaded files are written to local disk and **will be lost** on the next deploy/restart on Render's free tier. Get it from your Cloudinary dashboard → API Environment variable. |
-| `DOCUMENT_ENCRYPTION_KEY` | No | Encrypts extracted document data at rest. Generate with `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`. Leave blank in dev. **Losing this key permanently locks you out of already-encrypted rows** — store it like a password, never in source control. |
-| `EMAIL_HOST_USER` / `EMAIL_HOST_PASSWORD` | No | Gmail SMTP + App Password, used for password-reset emails. |
+| `DOCUMENT_ENCRYPTION_KEY` | **Required in production** | Encrypts extracted database fields. Generate with `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`. Keep the same stable key on web, worker and Beat processes. Losing it makes encrypted rows unreadable. Never commit it. |
+| `BREVO_API_KEY` / `DEFAULT_FROM_EMAIL` | Optional | Transactional email through the Brevo HTTPS API, used for password resets and expiry notices. |
 
 ## Celery, Redis, RAG and privacy
 
@@ -187,9 +186,15 @@ cosine scan. Embeddings are generated from redacted field text by default. Chat 
 document, field and page.
 
 The redaction switch is enabled by default before chat and embedding calls, but
-it cannot automatically redact the original image/PDF before the initial Gemini
-extraction call. Upload screens request acknowledgement and advise users to mask
-source documents manually if they do not want those identifiers processed.
+it cannot automatically redact the original image/PDF before the initial model
+extraction call. Upload screens request explicit acknowledgement. Provider
+approval is fail-closed in production: the operator must set
+`AI_PROVIDER_APPROVED_FOR_PERSONAL_DATA=True` only after reviewing the actual
+provider arrangement. When disabled, queued extraction jobs stop before the
+external request; chat retains local exact-field and fuzzy lookup fallbacks.
+The local IndexedDB cache is not an encrypted vault. It is partitioned by the
+signed-in account and cleared on logout, but users should not cache sensitive
+records on shared or untrusted browser profiles.
 
 Run a labelled extraction benchmark with:
 `python manage.py evaluate_extraction path/to/labels.jsonl --output report.json`
@@ -209,11 +214,16 @@ startCommand: python manage.py migrate --noinput && gunicorn ask_me.wsgi:applica
 `SECRET_KEY`, `DEBUG`, `ALLOWED_HOSTS`, and `TIME_ZONE` are set directly in
 `render.yaml`. Set `DATABASE_URL`, `GEMINI_API_KEY`, `CLOUDINARY_URL`,
 `DOCUMENT_ENCRYPTION_KEY`, `REDIS_URL`, `CSRF_TRUSTED_ORIGINS`, and optional
-email-provider credentials in the Render dashboard. You must also create a
-background worker and a separate Beat process (see `docs/CELERY_DEPLOYMENT.md`).
-A web service without a worker will leave documents queued; a web service without
-Beat will not send scheduled expiry reminders. Render background compute may
-have a cost.
+email-provider credentials in the Render dashboard. Because `DEBUG=False`,
+set a valid `DOCUMENT_ENCRYPTION_KEY` before the first build/collectstatic
+command; use the same key on the web, worker and Beat services. Keep
+`AI_PROVIDER_APPROVED_FOR_PERSONAL_DATA=False` until the AI provider review is
+complete. The default false value leaves AI upload/extraction disabled. The Blueprint now declares a background worker and a separate Beat process
+using Render's smallest listed worker plan. These services incur compute charges;
+review the plan and estimated spend before deploying. A web service without a
+worker leaves documents queued, and without Beat scheduled expiry reminders do
+not run. See `docs/CELERY_DEPLOYMENT.md` for the required shared environment
+variables and operations guidance.
 
 **Don't skip `CLOUDINARY_URL` in production.** Render's free plan wipes local
 disk on every deploy and restart; without Cloudinary configured, every
@@ -265,22 +275,20 @@ chatbot/ask_me/
 - **Extraction accuracy is not prefilled.** It must be measured using a manually
   labelled dataset per document type with `evaluate_extraction`; the template
   dataset is not a benchmark and must not be reported as an accuracy score.
-- **Initial image extraction uses Gemini.** The app asks users to acknowledge
-  that original files are sent to Gemini. Default redaction applies to later
-  chat and embedding text; it does not automatically redact uploaded images.
-- **Local OCR (Tesseract) is disabled.** All extraction depends on Gemini's
-  free tier being reachable; if Google's API has an outage, uploads still
-  succeed but structured fields won't populate until you reprocess.
-- **Gemini's free tier has rate limits.** Under heavy use you may see
-  transient 503s — the app retries once automatically and otherwise flags
-  the document for a manual "Reprocess."
+- **Initial image extraction uses the configured Gemini API.** Original files
+  are sent to the provider after consent; the app does not automatically redact
+  uploaded images. Data-use and retention terms depend on the specific service
+  and tier. The production approval switch defaults to false.
+- **Local OCR is not active.** Offline uploads queue locally, then are uploaded
+  for server-side extraction when connectivity returns. An API outage leaves
+  uploads queued or failed for retry; it does not trigger offline OCR.
 
 ## Re-enabling local OCR (optional)
 
-If you want a genuine offline/no-API-key fallback for when Gemini is down,
-`core/ocr_utils.py` already contains a full Tesseract + OpenCV + OpenBharatOCR
-pipeline behind optional imports — it's just never called by the current
-upload flow. To bring it back you'd need to:
+If you want an on-device or server-local OCR fallback, the repository contains
+legacy Tesseract/OpenCV helpers in `core/ocr_utils.py`, but this is not a
+production-ready offline extraction flow and is not called by the current
+upload path. Treat it as a separate engineering project. To integrate and test it you'd need to:
 
 1. Add `pytesseract`, `pdf2image`, and `openbharatocr` back to
    `requirements.txt`.
@@ -313,6 +321,10 @@ every size in both `static/` and `staticfiles/`. (An earlier version of
 this script drew a plain "AM" placeholder instead of using the real
 logo — that's why the home-screen icon used to show "AM".)
 
+## Four-phase implementation and deployment checklist
+
+See [`docs/FOUR_PHASE_IMPLEMENTATION.md`](docs/FOUR_PHASE_IMPLEMENTATION.md) for the implemented data-safety, workflow, UX and visual-polish changes, the remaining product limitations, required production configuration and manual verification checklist.
+
 ## Security notes
 
 - `.gitignore` already excludes `.env` and `db.sqlite3`, but both were
@@ -320,9 +332,16 @@ logo — that's why the home-screen icon used to show "AM".)
   history) is public, **rotate `GEMINI_API_KEY` and `SECRET_KEY`**, then
   remove both files from git history (`git rm --cached .env db.sqlite3` at
   minimum going forward; use `git filter-repo` or BFG to scrub history).
-- Set `DOCUMENT_ENCRYPTION_KEY` in production if you're storing real
-  identity documents — it encrypts extracted Aadhaar/PAN/DOB/address data at
-  rest with no schema changes required.
+- `DOCUMENT_ENCRYPTION_KEY` is mandatory in production and encrypts the
+  extracted database fields. It does not encrypt original source files in
+  storage or IndexedDB blobs in the browser; use private storage, account
+  controls and an appropriate device policy as well.
+- Production uploads and external AI calls are disabled until
+  `AI_PROVIDER_APPROVED_FOR_PERSONAL_DATA=True`. Do not enable this switch
+  until the exact provider product/tier, terms, retention, consent and intended
+  use have been reviewed. Development mode is permissive; use synthetic data.
+- IndexedDB account scoping is not equivalent to encryption or a secure vault.
+  Avoid shared/untrusted browser profiles for sensitive documents.
 
 ## License
 

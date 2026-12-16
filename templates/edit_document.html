@@ -81,6 +81,7 @@
         <div id="visual-editor">
             <form id="visual-form" method="POST">
                 {% csrf_token %}
+                <input type="hidden" name="expected_revision" value="{{ document.revision }}" />
                 <input type="hidden" name="user_edited_data" id="json-output" />
 
                 <!-- Page Selector -->
@@ -119,6 +120,7 @@
         <div id="json-editor" class="hidden">
             <form method="POST">
                 {% csrf_token %}
+                <input type="hidden" name="expected_revision" value="{{ document.revision }}" />
                 <label class="block font-semibold text-[#1A1D3A] dark:text-[#E3E5F6] mb-2 transition-colors duration-300">
                     Edit JSON Data
                 </label>
@@ -147,15 +149,23 @@
                class="px-6 py-3 bg-[#686E90] hover:bg-[#555B7D] text-white rounded-xl font-medium transition-all duration-200 shadow-md hover:shadow-lg active:scale-95">
                 ← Cancel
             </a>
-            <div class="flex gap-4">
+            <div class="flex flex-wrap gap-3">
+                {% if document.user_edited_data %}
+                <form id="reset-extracted-form" method="post">
+                    {% csrf_token %}
+                    <input type="hidden" name="expected_revision" value="{{ document.revision }}" />
+                    <input type="hidden" name="reset_to_extracted" value="1" />
+                    <button type="submit" class="min-h-[44px] px-4 py-3 bg-slate-600 hover:bg-slate-700 text-white rounded-xl font-medium transition-all">↩ Restore original extraction</button>
+                </form>
+                {% endif %}
                 <button type="button" 
                         onclick="formatJSON()" 
                         class="px-6 py-3 bg-[#4F5BD5] hover:bg-[#3E49BA] text-white rounded-xl font-medium transition-all duration-200 shadow-md hover:shadow-lg active:scale-95">
                     🔧 Format JSON
                 </button>
-                <button type="submit" 
+                <button type="button" 
                         id="saveChangesBtn"
-                        form="visual-form" 
+                        onclick="submitActiveForm()"
                         class="px-6 py-3 bg-[#4F5BD5] hover:bg-[#3E49BA] text-white rounded-xl font-semibold transition-all duration-200 shadow-md hover:shadow-lg active:scale-95">
                     💾 Save Changes
                 </button>
@@ -265,9 +275,6 @@
 <!-- ============================================================ -->
 <!-- JAVASCRIPT -->
 <!-- ============================================================ -->
-<script src="{% static 'js/csrf.js' %}"></script>
-<script src="{% static 'js/db.js' %}"></script>
-<script src="{% static 'js/pwa.js' %}"></script>
 <script>
     let documentData = {};
     const jsonElement = document.getElementById("document-data");
@@ -311,6 +318,7 @@
     function setupOfflineAwareSaving() {
         const visualForm = document.getElementById("visual-form");
         const jsonForm = document.querySelector("#json-editor form");
+        const resetForm = document.getElementById("reset-extracted-form");
 
         if (visualForm) {
             visualForm.addEventListener("submit", (e) => handleFormSubmit(e, visualForm));
@@ -318,39 +326,63 @@
         if (jsonForm) {
             jsonForm.addEventListener("submit", (e) => handleFormSubmit(e, jsonForm));
         }
+        if (resetForm) {
+            resetForm.addEventListener("submit", async (e) => {
+                if (navigator.onLine) return;
+                e.preventDefault();
+                if (!confirm("Restore the original extracted values on this device?")) return;
+                await handleFormSubmit(e, resetForm);
+            });
+        }
     }
 
     async function handleFormSubmit(e, form) {
-        if (navigator.onLine) {
-            // Online: let the normal Django POST happen unchanged.
-            return;
-        }
-
+        if (navigator.onLine) return; // Django handles online POSTs normally.
         e.preventDefault();
 
-        const textarea = form.querySelector('[name="user_edited_data"]');
-        let parsed;
-        try {
-            parsed = JSON.parse(textarea.value);
-        } catch (err) {
-            showSaveStatus("❌ Invalid JSON — please fix before saving.", "error");
-            return;
+        let parsed = {};
+        if (form.id !== "reset-extracted-form") {
+            const dataControl = form.querySelector('[name="user_edited_data"]');
+            try { parsed = JSON.parse(dataControl ? dataControl.value : "{}"); }
+            catch (err) {
+                showSaveStatus("Invalid JSON — please fix it before saving.", "error");
+                return;
+            }
+            if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+                showSaveStatus("Document data must be a JSON object.", "error");
+                return;
+            }
         }
 
         if (documentPk === null || !window.offlineStorage) {
-            showSaveStatus("❌ Can't save offline — offline storage isn't available on this page.", "error");
+            showSaveStatus("Offline storage is unavailable on this page.", "error");
             return;
         }
 
         try {
+            const cached = await window.offlineStorage.getDocument(Number(documentPk));
+            if (!cached) throw new Error("This document is not cached on this device. Reconnect before editing it offline.");
+            const expectedRevision = Number(form.querySelector('[name="expected_revision"]')?.value || cached.revision || 1);
+            cached.user_edited_data = parsed;
+            await window.offlineStorage.updateDocument(Number(documentPk), cached);
             await window.offlineStorage.addPendingOperation("UPDATE_DOCUMENT", {
-                id: documentPk,
+                id: cached.server_id || documentPk,
+                localId: Number(documentPk),
+                expected_revision: expectedRevision,
                 data: { user_edited_data: parsed },
             });
-            showSaveStatus("✅ Saved on this device. Changes will sync to your account automatically when you're back online.", "success");
+            showSaveStatus("Saved on this device. Your changes will sync when you're back online.", "success");
         } catch (err) {
-            showSaveStatus("❌ Failed to save offline: " + err.message, "error");
+            showSaveStatus("Could not save offline: " + err.message, "error");
         }
+    }
+
+    function submitActiveForm() {
+        const jsonForm = document.querySelector("#json-editor form");
+        const visualForm = document.getElementById("visual-form");
+        const activeForm = jsonForm && !document.getElementById("json-editor").classList.contains("hidden")
+            ? jsonForm : visualForm;
+        if (activeForm) activeForm.requestSubmit();
     }
 
     function showSaveStatus(message, type) {
@@ -411,18 +443,28 @@
         const row = document.createElement("div");
         row.className = "field-row";
 
-        row.innerHTML = `
-            <input class="field-input" placeholder="Field Name" value="${name}">
-            <input class="field-input" placeholder="Field Value" value="${value}">
-            <button type="button" class="delete-btn">🗑</button>
-        `;
+        const keyInput = document.createElement("input");
+        keyInput.className = "field-input";
+        keyInput.placeholder = "Field Name";
+        keyInput.setAttribute("aria-label", "Field name");
+        keyInput.value = String(name ?? "");
 
-        row.querySelector(".delete-btn").onclick = () => {
-            row.remove();
-            updateJSON();
-        };
+        const valueInput = document.createElement("input");
+        valueInput.className = "field-input";
+        valueInput.placeholder = "Field Value";
+        valueInput.setAttribute("aria-label", `${String(name || "Document")} value`);
+        valueInput.value = String(value ?? "");
 
-        row.querySelectorAll("input").forEach((i) => (i.oninput = updateJSON));
+        const removeButton = document.createElement("button");
+        removeButton.type = "button";
+        removeButton.className = "delete-btn";
+        removeButton.textContent = "Remove";
+        removeButton.setAttribute("aria-label", "Remove field");
+        removeButton.addEventListener("click", () => { row.remove(); updateJSON(); });
+
+        keyInput.addEventListener("input", updateJSON);
+        valueInput.addEventListener("input", updateJSON);
+        row.append(keyInput, valueInput, removeButton);
         container.appendChild(row);
     }
 

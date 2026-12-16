@@ -1,8 +1,10 @@
-from django.db import models
+from django.db import models, transaction
 from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
 from django.urls import reverse
 from django.utils import timezone
+from django.db.models.signals import post_delete
+from django.dispatch import receiver
 import numpy as np
 import os
 import uuid
@@ -281,6 +283,44 @@ def validate_file_extension(value):
         )
 
 
+def validate_file_content(value):
+    """Validate the actual file signature/content, not only its filename."""
+    name = getattr(value, "name", "") or ""
+    ext = os.path.splitext(name)[1].lower()
+    try:
+        current_position = value.tell()
+    except (AttributeError, OSError):
+        current_position = 0
+
+    try:
+        value.seek(0)
+        signature = value.read(8)
+        value.seek(0)
+        if ext == ".pdf":
+            if not signature.startswith(b"%PDF-"):
+                raise ValidationError("The uploaded file does not contain a valid PDF signature.")
+            return
+
+        # Pillow checks that raster files are decodable, rather than trusting
+        # a browser-provided MIME type or an image extension.
+        from PIL import Image, UnidentifiedImageError
+        try:
+            image = Image.open(value)
+            if image.format not in {"JPEG", "PNG", "TIFF"}:
+                raise ValidationError("Unsupported image content. Use JPEG, PNG or TIFF.")
+            width, height = image.size
+            if width <= 0 or height <= 0 or width * height > 50_000_000:
+                raise ValidationError("The image dimensions are invalid or too large to process safely.")
+            image.verify()
+        except (UnidentifiedImageError, OSError, SyntaxError) as exc:
+            raise ValidationError("The uploaded file is not a valid supported image.") from exc
+    finally:
+        try:
+            value.seek(current_position)
+        except (AttributeError, OSError):
+            pass
+
+
 # -------------------------------------------------
 # 🔹 CUSTOM MANAGER
 # -------------------------------------------------
@@ -306,6 +346,14 @@ class DocumentManager(models.Manager):
     def for_user(self, user):
         """Return documents for a specific user."""
         return self.filter(user=user)
+
+
+class DocumentRevisionConflict(Exception):
+    """Raised when a client attempts to write against a stale revision."""
+
+    def __init__(self, current_revision):
+        self.current_revision = current_revision
+        super().__init__(f"Document changed on another device (revision {current_revision}).")
 
 
 # -------------------------------------------------
@@ -373,7 +421,7 @@ class Document(models.Model):
     # File storage
     file = models.FileField(
         upload_to="documents/%Y/%m/%d/",
-        validators=[validate_file_size, validate_file_extension],
+        validators=[validate_file_size, validate_file_extension, validate_file_content],
         null=True,
         blank=True,
     )
@@ -423,6 +471,9 @@ class Document(models.Model):
     # Timestamps
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
     uploaded_at = models.DateTimeField(auto_now=True)
+    # Monotonic optimistic-lock version used by multi-device sync.
+    revision = models.PositiveIntegerField(default=1)
+    updated_at = models.DateTimeField(auto_now=True, db_index=True)
 
     # Custom manager
     objects = DocumentManager()
@@ -435,6 +486,13 @@ class Document(models.Model):
             models.Index(fields=["user", "doc_type"]),
             models.Index(fields=["synced"]),
             models.Index(fields=["user", "created_at"]),
+        ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["user", "offline_id"],
+                condition=models.Q(offline_id__isnull=False) & ~models.Q(offline_id=""),
+                name="unique_user_offline_document_id",
+            )
         ]
 
     def __str__(self):
@@ -534,24 +592,45 @@ class Document(models.Model):
     # -------------------------------------------------
     # 🔹 DATA UPDATE METHODS
     # -------------------------------------------------
-    def update_user_data(self, new_data):
-        """Replace extracted data with user edited data."""
-        self.user_edited_data = convert_numpy(new_data)
-        self.extracted_data = {}
-        self.save(update_fields=["user_edited_data", "extracted_data"])
+    def update_user_data(self, new_data, expected_revision=None):
+        """Save user corrections without destroying the original AI extraction.
 
-    def reset_to_extracted(self):
-        """Revert to extracted data (remove user edits)."""
-        if self.extracted_data:
-            self.user_edited_data = {}
-            self.save(update_fields=["user_edited_data"])
+        When expected_revision is provided, reject stale writes so another
+        device's newer edits cannot be silently overwritten.
+        """
+        with transaction.atomic():
+            locked = type(self).objects.select_for_update().get(pk=self.pk)
+            if expected_revision is not None and int(expected_revision) != locked.revision:
+                raise DocumentRevisionConflict(locked.revision)
+            locked.user_edited_data = convert_numpy(new_data)
+            locked.revision += 1
+            locked.save(update_fields=["user_edited_data", "revision", "updated_at"])
+
+        self.user_edited_data = locked.user_edited_data
+        self.revision = locked.revision
+        self.updated_at = locked.updated_at
+        return self
+
+    def reset_to_extracted(self, expected_revision=None):
+        """Discard user corrections and reveal the preserved original extraction."""
+        with transaction.atomic():
+            locked = type(self).objects.select_for_update().get(pk=self.pk)
+            if expected_revision is not None and int(expected_revision) != locked.revision:
+                raise DocumentRevisionConflict(locked.revision)
+            locked.user_edited_data = {}
+            locked.revision += 1
+            locked.save(update_fields=["user_edited_data", "revision", "updated_at"])
+
+        self.user_edited_data = {}
+        self.revision = locked.revision
+        self.updated_at = locked.updated_at
+        return self
 
     def merge_user_data(self, new_data):
-        """Merge new data with existing user data."""
+        """Merge user corrections while preserving the extracted source data."""
         current = self.user_edited_data if self.user_edited_data else {}
         merged = {**current, **convert_numpy(new_data)}
-        self.user_edited_data = merged
-        self.save(update_fields=["user_edited_data"])
+        return self.update_user_data(merged)
 
     # -------------------------------------------------
     # 🔹 SYNC METHODS
@@ -677,6 +756,15 @@ class SharedLink(models.Model):
     def register_view(self):
         self.view_count += 1
         self.save(update_fields=["view_count"])
+
+
+@receiver(post_delete, sender=Document)
+def remove_document_file_after_delete(sender, instance, **kwargs):
+    """Remove private source files on individual and cascading document deletes."""
+    if instance.file and instance.file.name:
+        storage = instance.file.storage
+        name = instance.file.name
+        transaction.on_commit(lambda: storage.delete(name))
 
 
 class DocumentChunk(models.Model):

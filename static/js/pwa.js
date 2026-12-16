@@ -79,7 +79,7 @@ class PWAHandler {
     window.addEventListener('offline', () => {
       this.isOnline = false;
       console.log('[PWA] Offline mode');
-      this.showNotification('Offline mode', 'Documents you process now will be extracted and saved on this device, and synced when you\'re back online');
+      this.showNotification('Offline mode', 'New uploads are saved on this device and sent for extraction when you reconnect. Previously synced documents remain available for local lookup.');
     });
   }
 
@@ -176,10 +176,24 @@ class PWAHandler {
 
     for (const op of others) {
       try {
+        if (op.type === 'UPDATE_DOCUMENT' && op.data && op.data.localId !== undefined) {
+          const localDoc = await window.offlineStorage.getDocument(op.data.localId);
+          if (localDoc && localDoc.sync_conflict) continue;
+        }
         await this.processOperation(op);
         await window.offlineStorage.clearPendingOperation(op.id);
       } catch (error) {
         console.error('[PWA] Sync failed for operation:', op.id, error);
+        if (error && error.status === 409 && op.type === 'UPDATE_DOCUMENT' && op.data.localId) {
+          const localDoc = await window.offlineStorage.getDocument(op.data.localId);
+          if (localDoc) {
+            await window.offlineStorage.updateDocument(op.data.localId, {
+              sync_conflict: true,
+              server_version: error.payload || null,
+            });
+          }
+          this.showNotification('Document needs review', 'It changed on another device. Open the document and resolve the conflict.');
+        }
         await window.offlineStorage.incrementPendingOperationRetry(op.id);
       }
     }
@@ -238,33 +252,57 @@ class PWAHandler {
   }
 
   async deleteDocument(data) {
-    const response = await fetch(`/document/${data.id}/delete/`, {
-      method: 'POST', // matches core/urls.py delete_document (Django view, not REST DELETE)
+    const response = await fetch('/api/offline/documents/', {
+      method: 'DELETE',
+      credentials: 'same-origin',
       headers: {
+        'Content-Type': 'application/json',
         'X-CSRFToken': this.getCsrfToken()
-      }
+      },
+      body: JSON.stringify({ id: data.id })
     });
-
-    if (!response.ok) {
-      throw new Error('Delete failed');
+    if (!response.ok) throw new Error('Delete failed');
+    const payload = await response.json();
+    if (window.offlineStorage && data.localId !== undefined) {
+      await window.offlineStorage.deleteDocument(data.localId);
     }
-    return response;
+    return payload;
   }
 
   async updateDocument(data) {
     const response = await fetch('/api/offline/documents/', {
       method: 'PUT',
+      credentials: 'same-origin',
       headers: {
         'Content-Type': 'application/json',
         'X-CSRFToken': this.getCsrfToken()
       },
-      body: JSON.stringify(data)
+      body: JSON.stringify({
+        id: data.id,
+        data: data.data,
+        expected_revision: data.expected_revision
+      })
     });
-
-    if (!response.ok) {
-      throw new Error('Update failed');
+    const payload = await response.json().catch(() => ({}));
+    if (response.status === 409) {
+      const error = new Error(payload.message || 'Document changed on another device.');
+      error.status = 409;
+      error.payload = payload;
+      throw error;
     }
-    return response.json();
+    if (!response.ok) throw new Error(payload.error || 'Update failed');
+
+    if (window.offlineStorage && data.localId !== undefined) {
+      await window.offlineStorage.updateDocument(data.localId, {
+        revision: payload.revision,
+        updated_at: payload.updated_at,
+        user_edited_data: payload.user_edited_data,
+        synced: true,
+        sync_conflict: false,
+        server_version: null,
+      }, false);
+    }
+    return payload;
   }
 
   setupBackgroundSync() {
@@ -322,7 +360,7 @@ class PWAHandler {
     return window.offlineStorage.deleteDocument(id);
   }
 
-  /** Process a file fully offline: OCR + field extraction + IndexedDB save. */
+  /** Save an upload locally while offline; server extraction starts after reconnect. */
   async processFileOffline(file, options) {
     if (!window.offlineProcessor) {
       throw new Error('offlineProcessor not loaded');

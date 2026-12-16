@@ -298,14 +298,13 @@ LOGGING = {
 }
 
 # --------------------
-# TEXT EXTRACTION (AI-based, free tier)
+# TEXT EXTRACTION (AI provider integration)
 # --------------------
 # Tesseract/OpenCV OCR is disabled for now (removed the pytesseract system
 # dependency entirely — no more Tesseract binary needed on the server).
 # Document text extraction now goes through core/ai_extract.py, which uses
-# Google Gemini's free API tier (GEMINI_API_KEY below) instead. This makes
-# deploys simpler (no system OCR binary to install) and generally reads
-# messier photos/scans better than Tesseract did.
+# the configured Google Gemini API (GEMINI_API_KEY below) instead. This
+# avoids a server-side Tesseract binary, but extraction requires network access.
 USE_AI_EXTRACTION = True
 
 # PWA Settings
@@ -364,6 +363,10 @@ REDACT_BEFORE_AI = env_bool("REDACT_BEFORE_AI", True)
 # THIRD-PARTY / AI SERVICES
 # --------------------
 GEMINI_API_KEY = env_str("GEMINI_API_KEY", "")
+# In production, file uploads are disabled until the operator has reviewed the
+# current AI provider/service terms and confirmed they cover this use case.
+# Set true only after that review; DEBUG development remains usable by default.
+AI_PROVIDER_APPROVED_FOR_PERSONAL_DATA = env_bool("AI_PROVIDER_APPROVED_FOR_PERSONAL_DATA", False)
 
 # --------------------
 # AT-REST ENCRYPTION (core/crypto_fields.py)
@@ -378,3 +381,19 @@ GEMINI_API_KEY = env_str("GEMINI_API_KEY", "")
 # encrypted documents permanently unreadable - store it like a password
 # (e.g. your host's secret manager), never in source control.
 DOCUMENT_ENCRYPTION_KEY = env_str("DOCUMENT_ENCRYPTION_KEY", "")
+
+# Sensitive document fields must never silently fall back to plaintext in
+# production. Set a stable Fernet key in the deployment secret manager.
+if not DEBUG:
+    from django.core.exceptions import ImproperlyConfigured
+    from cryptography.fernet import Fernet
+    if not DOCUMENT_ENCRYPTION_KEY:
+        raise ImproperlyConfigured(
+            "DOCUMENT_ENCRYPTION_KEY is required when DEBUG=False. Generate one "
+            "with: python -c \"from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())\""
+        )
+    try:
+        Fernet(DOCUMENT_ENCRYPTION_KEY.encode("utf-8"))
+    except (TypeError, ValueError) as exc:
+        raise ImproperlyConfigured("DOCUMENT_ENCRYPTION_KEY must be a valid Fernet key.") from exc
+

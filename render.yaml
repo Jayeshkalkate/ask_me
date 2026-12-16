@@ -33,19 +33,224 @@ services:
       - key: REDIS_URL
         sync: false
 
-      # 👇 You must set these in the Render dashboard (not in this file)
-      # - DATABASE_URL             (free Neon Postgres)
-      # - EMAIL_HOST_PASSWORD      (Gmail App Password)
-      # - EMAIL_HOST_USER
-      # - GEMINI_API_KEY           (free Google AI Studio key)
-      # - DOCUMENT_ENCRYPTION_KEY
-      # - CSRF_TRUSTED_ORIGINS     (e.g. https://ask-me-smart-document-assistant.onrender.com)
-      # - REDIS_URL                (required to run Celery; use a Redis-compatible
-      #                             endpoint such as a managed Redis/Upstash URL)
-      # - CLOUDINARY_URL           (free Cloudinary account - Dashboard > API
-      #                             Environment variable; keeps uploaded
-      #                             files alive across restarts, since
-      #                             Render's free plan has no persistent disk)
+      # Required production resources and external service credentials.
+      - key: DATABASE_URL
+        sync: false
+      - key: CSRF_TRUSTED_ORIGINS
+        sync: false
+      - key: CLOUDINARY_URL
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: BREVO_API_KEY
+        sync: false
+      - key: DEFAULT_FROM_EMAIL
+        sync: false
+      - key: REDACT_BEFORE_AI
+        value: "true"
+      - key: GEMINI_EMBEDDING_MODEL
+        value: gemini-embedding-2
+      - key: GEMINI_EMBEDDING_VERSION
+        value: gemini-embedding-2:ask-me-rag-v2
+
+      # Set a stable Fernet key before the first production build. The same
+      # value must be shared with the worker and Beat service. Never commit it.
+      - key: DOCUMENT_ENCRYPTION_KEY
+        sync: false
+
+      # Keep false until the exact provider product/tier, retention and
+      # contractual terms have been reviewed for this application's data.
+      - key: AI_PROVIDER_APPROVED_FOR_PERSONAL_DATA
+        value: "false"
+
+      # The Blueprint prompts for the sync:false values above during initial
+      # creation. For an existing Blueprint, add any newly introduced secret
+      # variables manually in the service dashboard before deploying workers.
+
+  # Background workers are needed for document extraction and scheduled
+  # expiry reminders. Render currently offers no free background-worker plan;
+  # these use the smallest listed worker plan and incur compute charges.
+  - type: worker
+    name: ask-me-worker
+    plan: 0.5c-512mb
+    region: oregon
+    runtime: python
+    buildCommand: "pip install -r requirements.txt"
+    startCommand: "celery -A ask_me worker --loglevel=INFO --concurrency=2"
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.13.2
+      - key: SECRET_KEY
+        fromService:
+          type: web
+          name: ask-me-chatbot
+          envVarKey: SECRET_KEY
+      - key: DEBUG
+        fromService:
+          type: web
+          name: ask-me-chatbot
+          envVarKey: DEBUG
+      - key: ALLOWED_HOSTS
+        fromService:
+          type: web
+          name: ask-me-chatbot
+          envVarKey: ALLOWED_HOSTS
+      - key: TIME_ZONE
+        fromService:
+          type: web
+          name: ask-me-chatbot
+          envVarKey: TIME_ZONE
+      - key: DATABASE_URL
+        fromService:
+          type: web
+          name: ask-me-chatbot
+          envVarKey: DATABASE_URL
+      - key: REDIS_URL
+        fromService:
+          type: web
+          name: ask-me-chatbot
+          envVarKey: REDIS_URL
+      - key: DOCUMENT_ENCRYPTION_KEY
+        fromService:
+          type: web
+          name: ask-me-chatbot
+          envVarKey: DOCUMENT_ENCRYPTION_KEY
+      - key: AI_PROVIDER_APPROVED_FOR_PERSONAL_DATA
+        fromService:
+          type: web
+          name: ask-me-chatbot
+          envVarKey: AI_PROVIDER_APPROVED_FOR_PERSONAL_DATA
+      - key: GEMINI_API_KEY
+        fromService:
+          type: web
+          name: ask-me-chatbot
+          envVarKey: GEMINI_API_KEY
+      - key: GEMINI_EMBEDDING_MODEL
+        fromService:
+          type: web
+          name: ask-me-chatbot
+          envVarKey: GEMINI_EMBEDDING_MODEL
+      - key: GEMINI_EMBEDDING_VERSION
+        fromService:
+          type: web
+          name: ask-me-chatbot
+          envVarKey: GEMINI_EMBEDDING_VERSION
+      - key: REDACT_BEFORE_AI
+        fromService:
+          type: web
+          name: ask-me-chatbot
+          envVarKey: REDACT_BEFORE_AI
+      - key: CLOUDINARY_URL
+        fromService:
+          type: web
+          name: ask-me-chatbot
+          envVarKey: CLOUDINARY_URL
+      - key: CSRF_TRUSTED_ORIGINS
+        fromService:
+          type: web
+          name: ask-me-chatbot
+          envVarKey: CSRF_TRUSTED_ORIGINS
+      - key: BREVO_API_KEY
+        fromService:
+          type: web
+          name: ask-me-chatbot
+          envVarKey: BREVO_API_KEY
+      - key: DEFAULT_FROM_EMAIL
+        fromService:
+          type: web
+          name: ask-me-chatbot
+          envVarKey: DEFAULT_FROM_EMAIL
+
+  - type: worker
+    name: ask-me-beat
+    plan: 0.5c-512mb
+    region: oregon
+    runtime: python
+    buildCommand: "pip install -r requirements.txt"
+    startCommand: "celery -A ask_me beat --loglevel=INFO --pidfile=/tmp/celerybeat.pid"
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.13.2
+      - key: SECRET_KEY
+        fromService:
+          type: web
+          name: ask-me-chatbot
+          envVarKey: SECRET_KEY
+      - key: DEBUG
+        fromService:
+          type: web
+          name: ask-me-chatbot
+          envVarKey: DEBUG
+      - key: ALLOWED_HOSTS
+        fromService:
+          type: web
+          name: ask-me-chatbot
+          envVarKey: ALLOWED_HOSTS
+      - key: TIME_ZONE
+        fromService:
+          type: web
+          name: ask-me-chatbot
+          envVarKey: TIME_ZONE
+      - key: DATABASE_URL
+        fromService:
+          type: web
+          name: ask-me-chatbot
+          envVarKey: DATABASE_URL
+      - key: REDIS_URL
+        fromService:
+          type: web
+          name: ask-me-chatbot
+          envVarKey: REDIS_URL
+      - key: DOCUMENT_ENCRYPTION_KEY
+        fromService:
+          type: web
+          name: ask-me-chatbot
+          envVarKey: DOCUMENT_ENCRYPTION_KEY
+      - key: AI_PROVIDER_APPROVED_FOR_PERSONAL_DATA
+        fromService:
+          type: web
+          name: ask-me-chatbot
+          envVarKey: AI_PROVIDER_APPROVED_FOR_PERSONAL_DATA
+      - key: GEMINI_API_KEY
+        fromService:
+          type: web
+          name: ask-me-chatbot
+          envVarKey: GEMINI_API_KEY
+      - key: GEMINI_EMBEDDING_MODEL
+        fromService:
+          type: web
+          name: ask-me-chatbot
+          envVarKey: GEMINI_EMBEDDING_MODEL
+      - key: GEMINI_EMBEDDING_VERSION
+        fromService:
+          type: web
+          name: ask-me-chatbot
+          envVarKey: GEMINI_EMBEDDING_VERSION
+      - key: REDACT_BEFORE_AI
+        fromService:
+          type: web
+          name: ask-me-chatbot
+          envVarKey: REDACT_BEFORE_AI
+      - key: CLOUDINARY_URL
+        fromService:
+          type: web
+          name: ask-me-chatbot
+          envVarKey: CLOUDINARY_URL
+      - key: CSRF_TRUSTED_ORIGINS
+        fromService:
+          type: web
+          name: ask-me-chatbot
+          envVarKey: CSRF_TRUSTED_ORIGINS
+      - key: BREVO_API_KEY
+        fromService:
+          type: web
+          name: ask-me-chatbot
+          envVarKey: BREVO_API_KEY
+      - key: DEFAULT_FROM_EMAIL
+        fromService:
+          type: web
+          name: ask-me-chatbot
+          envVarKey: DEFAULT_FROM_EMAIL
 
   # Free static site (never sleeps): shows "Application loading" and wakes the Django service.
   - type: web

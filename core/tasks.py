@@ -42,6 +42,21 @@ def process_document_task(self, document_id: int):
     document = None
     try:
         document = Document.objects.get(pk=document_id)
+        if not settings.DEBUG and not settings.AI_PROVIDER_APPROVED_FOR_PERSONAL_DATA:
+            document.processing_status = "failed"
+            document.processing_progress = 100
+            document.processing_message = "AI processing is disabled by the administrator"
+            document.error_message = (
+                "The configured AI provider has not been approved for personal-document processing. "
+                "Contact the administrator before retrying."
+            )
+            document.processed = False
+            document.processed_at = timezone.now()
+            document.save(update_fields=[
+                "processing_status", "processing_progress", "processing_message",
+                "error_message", "processed", "processed_at",
+            ])
+            return {"document_id": document.pk, "status": "provider_not_approved"}
         document.processing_status = "processing"
         document.processing_progress = 8
         document.processing_message = "Preparing document"
@@ -93,6 +108,7 @@ def process_document_task(self, document_id: int):
             review_reasons.append("Structured extraction did not return any fields.")
 
         document.extracted_data = final_data or {}
+        document.ai_extracted_json = final_data or {}
         document.field_confidence = confidence
         document.needs_review = needs_review
         document.review_reasons = list(dict.fromkeys(review_reasons))
@@ -133,6 +149,9 @@ def process_document_task(self, document_id: int):
 @shared_task(name="core.tasks.index_document_task")
 def index_document_task(document_id: int):
     """Create source-aware embeddings for semantic document Q&A."""
+    if not settings.DEBUG and not settings.AI_PROVIDER_APPROVED_FOR_PERSONAL_DATA:
+        logger.info("Skipping external embedding generation; provider approval is disabled")
+        return {"document_id": document_id, "chunks": 0, "status": "provider_not_approved"}
     from .embeddings import index_document
     try:
         count = index_document(document_id)

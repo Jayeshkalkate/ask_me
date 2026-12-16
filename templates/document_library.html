@@ -3,13 +3,6 @@
 
 {% block content %}
 
-{% if not offline_scripts_loaded_in_base %}
-<script src="{% static 'js/csrf.js' %}" defer></script>
-<script src="{% static 'js/db.js' %}" defer></script>
-<script src="{% static 'js/offline-processor.js' %}" defer></script>
-<script src="{% static 'js/pwa.js' %}" defer></script>
-{% endif %}
-
 <!-- ============================================================ -->
 <!-- HERO SECTION -->
 <!-- ============================================================ -->
@@ -171,7 +164,7 @@
             {% csrf_token %}
         <div class="space-y-4">
             {% for doc in page_obj %}
-            <div class="bg-white dark:bg-[#12152B] rounded-2xl shadow-md p-5 hover:shadow-xl transition-all duration-300 transform hover:-translate-y-1 border border-[#E3E6F3] dark:border-[#1F2344]"
+            <div class="askme-document-card bg-white dark:bg-[#12152B] rounded-2xl shadow-md p-5 hover:shadow-xl transition-all duration-300 transform hover:-translate-y-1 border border-[#E3E6F3] dark:border-[#1F2344]"
                  data-doc-id="{{ doc.id }}"
                  data-doc-type="{{ doc.doc_type }}"
                  data-doc-status="{% if doc.error_message %}failed{% elif doc.processed %}processed{% else %}pending{% endif %}">
@@ -207,7 +200,7 @@
                             </span>
                             {% endif %}
                             {% if doc.is_edited %}
-                            <span class="bg-[#F2A900] text-white px-3 py-1 rounded-full text-[12px] font-medium">
+                            <span class="bg-[#F2A900] text-[#1A1D3A] px-3 py-1 rounded-full text-[12px] font-medium">
                                 ✏️ Edited
                             </span>
                             {% endif %}
@@ -263,8 +256,9 @@
                                title="Edit Document">
                                 ✏️
                             </a>
-                            <button onclick="deleteDocument({{ doc.id }}, '{{ doc.file.name|default:"Untitled" }}')"
-                                    class="p-1.5 rounded-lg hover:bg-[#E3E6F3] dark:hover:bg-[#1F2344] text-[#444A6D] dark:text-[#9CA2C4] hover:text-[#D8453B] dark:hover:text-[#D8453B] transition-all duration-200"
+                            <button type="button" onclick="deleteDocument({{ doc.id }}, this.dataset.docName)"
+                                    data-doc-name="{{ doc.original_filename|default:'Untitled' }}"
+                                    class="min-h-11 min-w-11 p-2 rounded-lg hover:bg-[#E3E6F3] dark:hover:bg-[#1F2344] text-[#444A6D] dark:text-[#9CA2C4] hover:text-[#D8453B] dark:hover:text-[#D8453B] transition-all duration-200"
                                     title="Delete Document">
                                 🗑️
                             </button>
@@ -423,6 +417,23 @@
             return;
         }
 
+        // Only genuinely offline-created records (negative temporary IDs)
+        // get their own card. An existing server document edited offline is
+        // already represented by its server-rendered card.
+        docs = docs.filter(doc => Number(doc.id) < 0 && !doc.synced && !doc.pending_delete);
+        if (window.offlineStorage) {
+            const cached = await window.offlineStorage.getAllDocuments();
+            cached.filter(doc => Number(doc.id) > 0 && doc.synced === false && !doc.pending_delete).forEach(doc => {
+                const card = document.querySelector(`[data-doc-id="${Number(doc.id)}"]`);
+                if (!card || card.querySelector('[data-local-sync-state]')) return;
+                const marker = document.createElement('span');
+                marker.dataset.localSyncState = '1';
+                marker.className = 'inline-flex items-center rounded-full bg-[#FFF0C2] px-3 py-1 text-xs font-semibold text-[#5E4300] dark:bg-[#3A3018] dark:text-[#FFE3A3]';
+                marker.textContent = doc.sync_conflict ? 'Conflict needs review' : 'Edited on this device · Waiting to sync';
+                const badges = card.querySelector('.flex.flex-wrap.gap-2.mt-2');
+                if (badges) badges.appendChild(marker);
+            });
+        }
         if (docs.length === 0) {
             container.innerHTML = '';
             return;
@@ -438,7 +449,7 @@
             const isHighlighted = highlightId && String(doc.id) === String(highlightId);
 
             return `
-                <div class="bg-white dark:bg-[#12152B] rounded-2xl shadow-md p-5 hover:shadow-xl transition-all duration-300 border-2 ${isHighlighted ? 'border-[#1F9D6C]' : 'border-[#F2A900]/60'} dark:border-[#1F2344]"
+                <div class="askme-document-card bg-white dark:bg-[#12152B] rounded-2xl shadow-md p-5 hover:shadow-xl transition-all duration-300 border-2 ${isHighlighted ? 'border-[#1F9D6C]' : 'border-[#F2A900]/60'} dark:border-[#1F2344]"
                      data-local-doc-id="${doc.id}">
                     <div class="flex flex-wrap items-start justify-between gap-3">
                         <div class="flex-grow min-w-0">
@@ -453,7 +464,7 @@
                                 <span class="bg-[#E3E6F3] dark:bg-[#1F2344] text-[#1A1D3A] dark:text-[#E3E5F6] px-3 py-1 rounded-full text-[12px] font-medium">
                                     🕐 ${escapeHtml(created)}
                                 </span>
-                                <span class="bg-[#F2A900] text-white px-3 py-1 rounded-full text-[12px] font-medium">
+                                <span class="bg-[#F2A900] text-[#1A1D3A] px-3 py-1 rounded-full text-[12px] font-medium">
                                     📶 On this device — ${doc.synced ? 'synced' : 'not yet synced'}
                                 </span>
                             </div>
@@ -461,11 +472,11 @@
                         </div>
                         <div class="flex flex-col items-end gap-2 ml-3">
                             <div class="flex items-center gap-1.5">
-                                <button onclick="editLocalDocument(${doc.id})"
-                                        class="p-1.5 rounded-lg hover:bg-[#E3E6F3] dark:hover:bg-[#1F2344] text-[#444A6D] dark:text-[#9CA2C4] hover:text-[#F2A900] transition-all duration-200"
+                                <button type="button" onclick="editLocalDocument(${doc.id})"
+                                        class="min-h-11 min-w-11 p-2 rounded-lg hover:bg-[#E3E6F3] dark:hover:bg-[#1F2344] text-[#444A6D] dark:text-[#9CA2C4] hover:text-[#F2A900] transition-all duration-200"
                                         title="Edit Document">✏️</button>
-                                <button onclick="deleteLocalDocument(${doc.id}, '${escapeHtml(doc.file_name || 'Untitled').replace(/'/g, "\\'")}')"
-                                        class="p-1.5 rounded-lg hover:bg-[#E3E6F3] dark:hover:bg-[#1F2344] text-[#444A6D] dark:text-[#9CA2C4] hover:text-[#D8453B] transition-all duration-200"
+                                <button type="button" onclick="deleteLocalDocument(${doc.id})"
+                                        class="min-h-11 min-w-11 p-2 rounded-lg hover:bg-[#E3E6F3] dark:hover:bg-[#1F2344] text-[#444A6D] dark:text-[#9CA2C4] hover:text-[#D8453B] transition-all duration-200"
                                         title="Delete Document">🗑️</button>
                             </div>
                         </div>
@@ -481,9 +492,15 @@
         return div.innerHTML;
     }
 
-    async function deleteLocalDocument(id, name) {
-        if (!confirm(`🗑️ Delete "${name}" from this device?\n\nThis action cannot be undone.`)) return;
+    function escapeAttribute(str) {
+        return escapeHtml(str).replace(/\"/g, '&quot;').replace(/'/g, '&#39;');
+    }
+
+    async function deleteLocalDocument(id) {
         try {
+            const localDoc = await window.offlineStorage.getDocument(id);
+            const name = localDoc?.file_name || 'this document';
+            if (!confirm(`🗑️ Delete "${name}" from this device?\n\nThis action cannot be undone.`)) return;
             await window.offlineStorage.deleteDocument(id);
             showToast(`✅ "${name}" deleted from this device.`, 'success');
             await renderLocalDocuments();
@@ -508,11 +525,12 @@
             return;
         }
 
-        const fields = (doc.extracted_data && doc.extracted_data.page_1) || {};
+        const activeData = doc.user_edited_data || doc.extracted_data || {};
+        const fields = activeData.page_1 || {};
         const rowsHtml = Object.keys(fields).map((key) => `
             <div class="local-field-row flex gap-3 items-center mb-3">
-                <input class="local-field-key flex-1 p-2.5 rounded-lg border border-[#E3E6F3] dark:border-[#1F2344] bg-white dark:bg-[#0B0D1C] text-[#1A1D3A] dark:text-[#E3E5F6]" value="${escapeHtml(key)}" placeholder="Field Name">
-                <input class="local-field-value flex-1 p-2.5 rounded-lg border border-[#E3E6F3] dark:border-[#1F2344] bg-white dark:bg-[#0B0D1C] text-[#1A1D3A] dark:text-[#E3E5F6]" value="${escapeHtml(fields[key])}" placeholder="Field Value">
+                <input class="local-field-key flex-1 p-2.5 rounded-lg border border-[#E3E6F3] dark:border-[#1F2344] bg-white dark:bg-[#0B0D1C] text-[#1A1D3A] dark:text-[#E3E5F6]" value="${escapeAttribute(key)}" placeholder="Field Name">
+                <input class="local-field-value flex-1 p-2.5 rounded-lg border border-[#E3E6F3] dark:border-[#1F2344] bg-white dark:bg-[#0B0D1C] text-[#1A1D3A] dark:text-[#E3E5F6]" value="${escapeAttribute(fields[key])}" placeholder="Field Value">
                 <button type="button" onclick="this.parentElement.remove()" class="px-3 py-2 bg-[#D8453B] text-white rounded-lg">🗑</button>
             </div>
         `).join('');
@@ -561,10 +579,17 @@
                 // Fallback: write directly via offlineStorage if the full
                 // processor module isn't loaded on this page.
                 const doc = await window.offlineStorage.getDocument(id);
-                doc.extracted_data = Object.assign({}, doc.extracted_data, { page_1: updated });
-                doc.synced = false;
+                doc.user_edited_data = Object.assign({}, doc.user_edited_data || doc.extracted_data || {}, { page_1: updated });
                 await window.offlineStorage.updateDocument(id, doc);
-                await window.offlineStorage.addPendingOperation('sync_document', { localId: id });
+                if (doc.server_id || doc.synced) {
+                    await window.offlineStorage.addPendingOperation('UPDATE_DOCUMENT', {
+                        id: doc.server_id || doc.id, localId: id,
+                        expected_revision: Number(doc.revision || 1),
+                        data: { user_edited_data: doc.user_edited_data }
+                    });
+                } else {
+                    await window.offlineStorage.addPendingOperation('sync_document', { localId: id });
+                }
             }
             document.querySelector('.fixed.inset-0.bg-black\\/50')?.remove();
             showToast('✅ Saved on this device.', 'success');
@@ -578,10 +603,10 @@
     // CLEAR ALL LOCAL DATA
     // ============================================================
     async function clearAllLocalData() {
-        if (confirm('⚠️ Are you sure you want to delete ALL locally stored documents?\n\nThis action cannot be undone.')) {
+        if (confirm('⚠️ Clear all ASK_ME data stored for this account on this device?\n\nThis removes cached files and pending offline changes, but does not delete documents already stored in your account on the server. Unsynced uploads or edits will be lost.')) {
             try {
                 if (window.offlineStorage) {
-                    await window.offlineStorage.clearAllDocuments();
+                    await window.offlineStorage.clearCurrentUserData();
                     loadOfflineDocCount();
                     showToast('✅ All local documents cleared successfully.', 'success');
                     setTimeout(() => location.reload(), 1000);
@@ -616,8 +641,13 @@
                     if (window.pwa) {
                         await window.pwa.syncPendingOperations();
                     }
-                    showToast('✅ Sync completed successfully!', 'success');
-                    setTimeout(() => location.reload(), 1000);
+                    const remaining = await window.offlineStorage.getPendingOperations();
+                    if (remaining.length) {
+                        showToast(`${remaining.length} change(s) still need attention. Check your connection or resolve conflicts.`, 'warning');
+                    } else {
+                        showToast('Sync completed. All queued changes are confirmed by the server.', 'success');
+                        setTimeout(() => location.reload(), 1000);
+                    }
                 }
             }
         } catch (error) {
@@ -633,25 +663,63 @@
     // DELETE DOCUMENT
     // ============================================================
     async function deleteDocument(docId, docName) {
-        if (confirm(`🗑️ Are you sure you want to delete "${docName}"?\n\nThis action cannot be undone.`)) {
-            try {
-                if (window.offlineStorage) {
-                    await window.offlineStorage.deleteDocument(docId);
-                    showToast(`✅ "${docName}" deleted successfully.`, 'success');
-                    const card = document.querySelector(`[data-doc-id="${docId}"]`);
-                    if (card) {
-                        card.style.opacity = '0';
-                        card.style.transform = 'scale(0.95)';
-                        setTimeout(() => {
-                            card.remove();
-                            loadOfflineDocCount();
-                            updateResultCount();
-                        }, 300);
+        if (!confirm(`Delete "${docName}" from your ASK_ME account? This also removes its stored source file.`)) return;
+        const card = document.querySelector(`[data-doc-id="${docId}"]`);
+        try {
+            if (Number(docId) < 0) {
+                // A negative ID belongs only to this browser. Remove its queued
+                // upload/update operations locally; no server document exists yet.
+                if (!window.offlineStorage) throw new Error('Offline storage is unavailable.');
+                const pending = await window.offlineStorage.getPendingOperations();
+                for (const operation of pending) {
+                    if ((operation.type === 'sync_document' && Number(operation.data.localId) === Number(docId)) ||
+                        (operation.type === 'UPDATE_DOCUMENT' && Number(operation.data.localId) === Number(docId))) {
+                        await window.offlineStorage.clearPendingOperation(operation.id);
                     }
                 }
-            } catch (error) {
-                showToast('❌ Failed to delete: ' + error.message, 'error');
+                await window.offlineStorage.deleteDocument(Number(docId));
+                showToast(`"${docName}" removed from this device before upload.`, 'success');
+            } else if (navigator.onLine) {
+                const localOnly = window.offlineStorage ? await window.offlineStorage.getDocument(Number(docId)) : null;
+                if (localOnly && localOnly.file_blob && !localOnly.server_id) {
+                    const pending = await window.offlineStorage.getPendingOperations();
+                    for (const operation of pending) {
+                        if ((operation.type === 'sync_document' && Number(operation.data.localId) === Number(docId)) ||
+                            (operation.type === 'UPDATE_DOCUMENT' && Number(operation.data.localId) === Number(docId))) {
+                            await window.offlineStorage.clearPendingOperation(operation.id);
+                        }
+                    }
+                    await window.offlineStorage.deleteDocument(Number(docId));
+                    showToast(`"${docName}" removed from this device before upload.`, 'success');
+                } else {
+                const csrf = window.getCsrfToken ? window.getCsrfToken() : (document.cookie.match(/csrftoken=([^;]+)/)?.[1] || '');
+                const response = await fetch('/api/offline/documents/', {
+                    method: 'DELETE',
+                    credentials: 'same-origin',
+                    headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrf },
+                    body: JSON.stringify({ id: docId })
+                });
+                if (!response.ok) throw new Error('The server did not confirm deletion.');
+                if (window.offlineStorage) await window.offlineStorage.deleteDocument(docId);
+                showToast(`"${docName}" deleted from your account.`, 'success');
+                }
+            } else {
+                if (!window.offlineStorage) throw new Error('Offline storage is unavailable.');
+                const cached = await window.offlineStorage.getDocument(docId);
+                if (!cached) throw new Error('This document is not cached; reconnect to delete it.');
+                cached.pending_delete = true;
+                await window.offlineStorage.updateDocument(docId, cached);
+                await window.offlineStorage.addPendingOperation('DELETE_DOCUMENT', { id: docId, localId: docId });
+                showToast('Deletion queued. It will be completed when you reconnect.', 'warning');
             }
+            if (card) {
+                card.style.opacity = '0';
+                card.style.transform = 'translateY(-4px)';
+                setTimeout(() => card.remove(), 220);
+            }
+            await loadOfflineDocCount();
+        } catch (error) {
+            showToast('Could not delete document: ' + error.message, 'error');
         }
     }
 
@@ -713,9 +781,18 @@
     // ============================================================
     // LOAD ON PAGE LOAD
     // ============================================================
-    document.addEventListener('DOMContentLoaded', () => {
+    document.addEventListener('DOMContentLoaded', async () => {
         loadOfflineDocCount();
-        renderLocalDocuments();
+        await renderLocalDocuments();
+        // A queued deletion hides the cached server card immediately while
+        // the server request waits for a network connection.
+        if (window.offlineStorage) {
+            const pending = await window.offlineStorage.getPendingOperations();
+            pending.filter(op => op.type === 'DELETE_DOCUMENT').forEach(op => {
+                const card = document.querySelector(`[data-doc-id="${Number(op.data.id)}"]`);
+                if (card) card.remove();
+            });
+        }
         console.log('📚 Document Library initialized');
         console.log('📡 Online status:', navigator.onLine ? 'Online' : 'Offline');
     });

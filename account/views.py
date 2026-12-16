@@ -3,6 +3,7 @@ from django.shortcuts import render, redirect, get_object_or_404
 from django.contrib.auth import authenticate, login, logout
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required, user_passes_test
+from django.views.decorators.http import require_POST
 from django.contrib.auth.models import User
 from .forms import UserRegistrationForm, CustomAuthenticationForm
 from .models import Profile
@@ -78,6 +79,7 @@ def user_login(request):
     return render(request, 'login.html', {'form': form})
 
 
+@require_POST
 def user_logout(request):
     logout(request)
     return redirect('account:login')

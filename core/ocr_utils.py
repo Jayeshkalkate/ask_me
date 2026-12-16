@@ -827,7 +827,7 @@ def validate_ocr_environment() -> Dict[str, bool]:
     Validate the text-extraction environment.
 
     Tesseract/pdf2image/openbharatocr are disabled for now — text
-    extraction goes through core/ai_extract.py (Google Gemini's free
+    extraction goes through core/ai_extract.py (configured Gemini API
     tier) instead, so "ai_extraction_available" is the key readiness
     signal here rather than the old Tesseract-based flags.
     """

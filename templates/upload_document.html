@@ -3,20 +3,6 @@
 
 {% block content %}
 
-<!-- ============================================================ -->
-<!-- OFFLINE OCR PIPELINE (loaded once via base.html normally, but -->
-<!-- included here too in case this page is opened directly / SW   -->
-<!-- serves it from cache without base.html's script tags loading) -->
-<!-- Note: if base.html already includes these globally, remove    -->
-<!-- this block to avoid double-loading them.                      -->
-<!-- ============================================================ -->
-{% if not offline_scripts_loaded_in_base %}
-<script src="{% static 'js/csrf.js' %}" defer></script>
-<script src="{% static 'js/db.js' %}" defer></script>
-<script src="{% static 'js/offline-processor.js' %}" defer></script>
-<script src="{% static 'js/pwa.js' %}" defer></script>
-{% endif %}
-
 <div class="max-w-3xl mx-auto px-4 py-8">
     <div class="bg-white dark:bg-gray-800 rounded-2xl shadow-lg p-6 md:p-8">
 
@@ -42,7 +28,7 @@
         <!-- OFFLINE STATUS -->
         <!-- ============================================================ -->
         <div class="mb-4 p-3 rounded-xl bg-yellow-100 dark:bg-yellow-900/30 text-yellow-800 dark:text-yellow-300 border border-yellow-200 dark:border-yellow-700 hidden" id="offlineWarning">
-            ⚡ You are offline. Documents will be processed locally and synced when you reconnect.
+            ⚡ You are offline. New uploads are saved on this device and sent for extraction when you reconnect.
         </div>
 
         <!-- ============================================================ -->
@@ -62,6 +48,12 @@
                     {{ message }}
                 </div>
             {% endfor %}
+        {% endif %}
+
+        {% if not ai_provider_ready %}
+        <div class="mb-5 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-100" role="status">
+            <strong>Uploads are temporarily disabled.</strong> The administrator must review the configured AI provider's current terms for personal-document processing and explicitly enable <code>AI_PROVIDER_APPROVED_FOR_PERSONAL_DATA</code> in the production environment. This prevents sensitive files from being sent to an unapproved service configuration.
+        </div>
         {% endif %}
 
         <!-- Upload Status -->
@@ -168,14 +160,14 @@
 
             <label class="mt-5 flex items-start gap-3 rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/25 p-4 text-sm text-amber-900 dark:text-amber-100">
                 <input type="checkbox" name="confirm_ai_processing" value="1" required class="mt-1">
-                <span><strong>AI processing consent:</strong> I understand the original file will be sent to Google Gemini for extraction. Sensitive-data masking applies to later chat and embedding text by default; the original file is not automatically redacted before extraction. Google states that data submitted on the Gemini API free tier may be used to improve its products. I will only upload a document if I accept this external processing and have manually covered information I do not want processed.</span>
+                <span><strong>AI processing consent:</strong> I understand the original file is sent to the AI provider configured by ASK_ME (currently Google Gemini) for extraction. The original image/PDF is not automatically redacted before this first processing step. Data-use and retention terms depend on the provider and service tier; unpaid Gemini API services may use submitted content to improve Google products. I have reviewed the current Privacy & Data Controls notice and will not upload information I am not authorised to share.</span>
             </label>
 
             <!-- ============================================================ -->
             <!-- SUBMIT -->
             <!-- ============================================================ -->
             <div class="text-center pt-4">
-                <button type="submit" id="submitBtn"
+                <button type="submit" id="submitBtn" {% if not ai_provider_ready %}disabled aria-disabled="true"{% endif %}
                         class="px-8 py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold rounded-xl shadow-md transition-all duration-200 hover:shadow-lg active:scale-95 flex items-center gap-2 mx-auto">
                     <span>📤 Process Document</span>
                 </button>
@@ -192,7 +184,7 @@
                 <li>• 📄 PDF files with text are processed faster than images</li>
                 <li>• 🏷️ Select the correct document type for accurate field extraction</li>
                 <li>• 📊 Supported formats: PDF, JPG, PNG, TIFF (max 10MB)</li>
-                <li>• 🔄 Documents are processed offline and synced when online</li>
+                <li>• 🔄 Offline uploads wait for an internet connection before extraction</li>
             </ul>
         </div>
     </div>
@@ -202,6 +194,9 @@
 <!-- JAVASCRIPT -->
 <!-- ============================================================ -->
 <script>
+    function toTitleCase(value) {
+        return String(value || '').replace(/\b\w/g, char => char.toUpperCase());
+    }
     (function() {
         "use strict";
 
@@ -348,7 +343,7 @@
                     docTypeSelect.value = type;
                     // Show detection feedback
                     const icon = DOCUMENT_ICONS[type] || '📄';
-                    fileLabel.textContent += ` (${icon} ${type.replace(/_/g, ' ').title()} detected)`;
+                    fileLabel.textContent += ` (${icon} ${toTitleCase(type.replace(/_/g, ' '))} detected)`;
                     break;
                 }
             }
@@ -412,8 +407,8 @@
 
                 // ----------------------------------------------------------
                 // ONLINE PATH: unchanged — submit to Django, which now runs
-                // free AI-based extraction (Google Gemini) instead of
-                // server-side Tesseract OCR.
+                // server-side AI extraction (Google Gemini) instead of
+                // the configured server-side AI extraction flow.
                 // ----------------------------------------------------------
                 submitBtn.disabled = true;
                 submitBtn.innerHTML = `
@@ -443,7 +438,7 @@
                 const saved = await window.pwa.processFileOffline(file, { docType: docType });
 
                 const localId = saved && saved.id !== undefined ? saved.id : saved;
-                showStatus("✅ Saved to this device. It'll be extracted with AI and synced as soon as you're back online.", "success");
+                showStatus("✅ Saved to this device. It will be uploaded for extraction and synced when you're back online.", "success");
 
                 submitBtn.innerHTML = `<span>✅ Saved locally</span>`;
 
@@ -452,7 +447,7 @@
                 }, 1200);
             } catch (error) {
                 console.error("[Offline Upload] Failed:", error);
-                showStatus("❌ Offline processing failed: " + error.message, "error");
+                showStatus("❌ Could not save the offline upload: " + error.message, "error");
                 submitBtn.disabled = false;
                 submitBtn.innerHTML = `<span>📤 Process Document</span>`;
             }

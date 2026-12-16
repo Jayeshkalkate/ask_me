@@ -8,7 +8,7 @@
     <div class="mt-5 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 p-4 text-sm text-amber-900 dark:text-amber-100">
       <strong>This cannot be undone.</strong> Download any document summaries you need first. This request cannot remove copies you previously downloaded or files you shared outside Ask Me. Also clear any offline copy from browsers/devices you used.
     </div>
-    <form method="post" class="mt-6 space-y-4">
+    <form id="deleteMyDataForm" method="post" class="mt-6 space-y-4">
       {% csrf_token %}
       <label class="block text-sm font-semibold text-slate-800 dark:text-slate-100" for="confirmation">Type DELETE to confirm</label>
       <input id="confirmation" name="confirmation" required autocomplete="off" class="w-full rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-900 dark:text-white px-4 py-3" placeholder="DELETE">
@@ -23,4 +23,28 @@
     </form>
   </div>
 </section>
+<script>
+  // Delete the current account's IndexedDB cache and queued operations before
+  // deleting the server account. Warn if offline changes will be discarded.
+  document.addEventListener('DOMContentLoaded', () => {
+    const form = document.getElementById('deleteMyDataForm');
+    if (!form) return;
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      try {
+        if (window.offlineStorage) {
+          const pending = await window.offlineStorage.getPendingOperations();
+          if (pending.length && !window.confirm(
+            `There ${pending.length === 1 ? 'is' : 'are'} ${pending.length} unsynchronised change(s). Account deletion will permanently discard them. Continue?`
+          )) return;
+          await window.offlineStorage.clearCurrentUserData();
+        }
+      } catch (error) {
+        console.error('Could not clear local data before account deletion:', error);
+        if (!window.confirm("The local browser copy could not be cleared automatically. The account will still be deleted from the server, but you may need to clear this browser's site data manually. Continue?")) return;
+      }
+      form.submit();
+    });
+  });
+</script>
 {% endblock %}

@@ -3,7 +3,7 @@ from django.core.exceptions import ValidationError
 import json
 import os
 
-from .models import Document, convert_numpy
+from .models import Document, convert_numpy, validate_file_content
 
 
 class DocumentUploadForm(forms.ModelForm):
@@ -23,7 +23,7 @@ class DocumentUploadForm(forms.ModelForm):
     file = forms.FileField(
         widget=forms.ClearableFileInput(attrs={"class": "form-control"}),
         label="Upload Document",
-        help_text="Supported formats: PDF, JPG, JPEG, PNG (max 10MB).",
+        help_text="Supported formats: PDF, JPG, JPEG, PNG, TIFF (max 10MB).",
     )
 
     class Meta:
@@ -44,12 +44,13 @@ class DocumentUploadForm(forms.ModelForm):
 
         # Check extension (model validator does it, but we can give immediate feedback).
         ext = os.path.splitext(file.name)[1].lower()
-        allowed_extensions = [".pdf", ".jpg", ".jpeg", ".png"]
+        allowed_extensions = [".pdf", ".jpg", ".jpeg", ".png", ".tif", ".tiff"]
         if ext not in allowed_extensions:
             raise ValidationError(
                 f"Unsupported file type. Allowed: {', '.join(allowed_extensions)}."
             )
 
+        validate_file_content(file)
         return file
 
     def clean(self):
@@ -84,7 +85,7 @@ class DocumentEditForm(forms.ModelForm):
         required=False,
         help_text=(
             "Edit the JSON data below. Make sure to maintain valid JSON format. "
-            "After saving, the original extracted data will be replaced with your edits."
+            "Your corrections are saved separately. The original extracted data remains available for reset and comparison."
         ),
     )
 
@@ -135,17 +136,21 @@ class DocumentEditForm(forms.ModelForm):
         return parsed
 
     def save(self, commit=True):
-        """
-        Save the form – but we override to ensure we only update the
-        user_edited_data field and clear extracted_data.
-        The view already handles this via `document.update_user_data()`.
-        This method is kept for completeness.
+        """Persist corrections through the revision-aware model method.
+
+        The original extraction is intentionally never cleared. A bound form
+        must carry the revision shown when it was rendered so stale edits are
+        rejected instead of silently overwriting changes from another device.
         """
         instance = super().save(commit=False)
-        # The cleaned data is already a dict; assign it.
-        instance.user_edited_data = self.cleaned_data["user_edited_data"]
-        # Optionally clear extracted_data to indicate user edits override.
-        instance.extracted_data = {}
         if commit:
-            instance.save(update_fields=["user_edited_data", "extracted_data"])
+            expected_revision = self.data.get("expected_revision") if self.is_bound else None
+            if expected_revision in (None, ""):
+                raise ValidationError(
+                    "The document revision is missing. Reload the editor before saving."
+                )
+            instance.update_user_data(
+                self.cleaned_data["user_edited_data"],
+                expected_revision=expected_revision,
+            )
         return instance

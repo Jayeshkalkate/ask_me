@@ -9,8 +9,10 @@ urlpatterns = [
     path("", views.homepage, name="index"),
     path("upload/", views.upload_document, name="upload"),
     path("document/<int:pk>/", views.document_detail, name="document_detail"),
+    path("document/<int:pk>/file/", views.document_file_preview, name="document_file_preview"),
     path("document/<int:pk>/status/", views.document_processing_status, name="document_processing_status"),
     path("document/<int:pk>/export.pdf", views.export_document_pdf, name="export_document_pdf"),
+    path("document/<int:pk>/export.json", views.export_document_json, name="export_document_json"),
     path("document/<int:pk>/edit/", views.edit_document, name="edit_document"),
     path(
         "document/<int:pk>/reprocess/",

@@ -396,15 +396,18 @@
             <!-- Actions -->
             <label class="mt-4 flex items-start gap-3 rounded-xl border border-amber-200 dark:border-amber-900 bg-amber-50 dark:bg-amber-950/25 p-3 text-sm text-amber-900 dark:text-amber-100">
                 <input type="checkbox" id="uploadAiConsent" class="mt-1" required>
-                <span><strong>I understand:</strong> this original document file will be sent to Google Gemini for extraction. Sensitive-data masking is applied to later chat and embedding text by default; it does not automatically redact the original image/PDF before extraction. Google states that data submitted on the Gemini API free tier may be used to improve its products. Do not upload a document unless you accept that provider processing; manually cover anything you do not want processed first.</span>
+                <span><strong>I understand:</strong> this original document file will be sent to the configured AI provider for extraction. Sensitive-data masking applies to later chat and embedding text by default; it does not redact the original image/PDF before extraction. Provider data use, retention and human-review terms vary by service and billing tier. Review the current provider terms and do not upload information you are not comfortable sending to that provider.</span>
             </label>
             <div class="flex justify-end gap-3 mt-5 pt-4 border-t border-[#E3E6F3] dark:border-[#1F2344] transition-colors duration-300">
                 <button type="button" id="cancelUpload" 
                         class="px-4 py-2 text-[14px] font-medium text-[#444A6D] dark:text-[#9CA2C4] hover:bg-[#E3E6F3] dark:hover:bg-[#1F2344] rounded-lg transition-all duration-200">
                     Cancel
                 </button>
-                <button type="submit" id="processBtn" 
-                        class="px-5 py-2 text-[14px] font-medium bg-[#4F5BD5] hover:bg-[#3E49BA] text-white rounded-lg transition-all duration-200 hover:shadow-lg active:scale-95 flex items-center gap-2">
+                {% if not ai_provider_ready %}
+                <p class="mr-auto text-sm text-amber-800 dark:text-amber-200">Uploads are disabled until the administrator approves the configured AI provider for personal-document processing.</p>
+                {% endif %}
+                <button type="submit" id="processBtn" {% if not ai_provider_ready %}disabled aria-disabled="true"{% endif %}
+                        class="px-5 py-2 text-[14px] font-medium bg-[#4F5BD5] hover:bg-[#3E49BA] disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-lg transition-all duration-200 hover:shadow-lg active:scale-95 flex items-center gap-2">
                     <span>Process Document</span>
                 </button>
             </div>
@@ -590,7 +593,7 @@
 
                 const aiConsent = document.getElementById("uploadAiConsent");
                 if (!aiConsent || !aiConsent.checked) {
-                    showStatus("Please confirm that you understand this file will be sent to Google Gemini for extraction.", "text-[#D8453B]");
+                    showStatus("Please confirm that you understand this file will be sent to the configured AI provider for extraction.", "text-[#D8453B]");
                     processBtn.disabled = false;
                     processBtn.innerHTML = "Process Document";
                     return;
@@ -607,7 +610,7 @@
                             docType: docType,
                             userId: {{ request.user.id }},
                         });
-                        showStatus(`⚡ ${docInfo.icon} ${docInfo.label} saved. It will be processed automatically once you're back online.`, "text-[#F2A900]");
+                        showStatus(`⚡ ${docInfo.icon} ${docInfo.label} saved on this device. It will be uploaded for extraction when you're back online.`, "text-[#F2A900]");
                         setTimeout(() => {
                             closeModalFn();
                             window.location.reload();

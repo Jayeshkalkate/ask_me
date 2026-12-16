@@ -1,4 +1,5 @@
-"""Regression tests for ASK_ME privacy, confidence and Celery workflow."""
+"""Regression tests for ASK_ME privacy, sync, uploads and Celery workflow."""
+from io import BytesIO
 from unittest.mock import Mock, patch
 
 from django.contrib.auth.models import User
@@ -9,7 +10,16 @@ from django.urls import reverse
 from .confidence import estimate_field_confidence, mean_confidence
 from .privacy import redact_sensitive_text, redact_fields
 from .embeddings import split_text
-from .models import Document
+from .models import Document, DocumentRevisionConflict
+from .forms import DocumentEditForm
+
+
+def png_upload(name="test.png"):
+    """Return a real, decodable PNG so tests exercise content validation."""
+    from PIL import Image
+    buffer = BytesIO()
+    Image.new("RGB", (2, 2), color=(40, 80, 120)).save(buffer, format="PNG")
+    return SimpleUploadedFile(name, buffer.getvalue(), content_type="image/png")
 
 
 class PrivacyAndConfidenceTests(SimpleTestCase):
@@ -47,6 +57,7 @@ class PrivacyAndConfidenceTests(SimpleTestCase):
         self.assertIn("A long document", chunks[0])
 
 
+@override_settings(AI_PROVIDER_APPROVED_FOR_PERSONAL_DATA=True)
 class DocumentWorkflowTests(TestCase):
     def setUp(self):
         self.user = User.objects.create_user(username="reader", password="StrongPass123!")
@@ -54,8 +65,10 @@ class DocumentWorkflowTests(TestCase):
 
     @patch("core.tasks.enqueue_document_processing")
     def test_upload_queues_document_without_processing_in_request(self, enqueue):
-        upload = SimpleUploadedFile("passport.jpg", b"fake-image-bytes", content_type="image/jpeg")
-        response = self.client.post(reverse("core:upload"), {"file": upload, "doc_type": "passport"})
+        upload = png_upload("passport.png")
+        response = self.client.post(reverse("core:upload"), {
+            "file": upload, "doc_type": "passport", "confirm_ai_processing": "1",
+        })
         self.assertEqual(response.status_code, 302)
         doc = Document.objects.get(user=self.user)
         self.assertEqual(doc.processing_status, "queued")
@@ -155,22 +168,38 @@ class ExpiryReminderTests(TestCase):
         send_mail_mock.assert_called_once()
 
 
+@override_settings(AI_PROVIDER_APPROVED_FOR_PERSONAL_DATA=True)
 class AsyncUploadApiTests(TestCase):
     def setUp(self):
         self.user = User.objects.create_user(username="async-reader", password="StrongPass123!")
         self.client.force_login(self.user)
 
     def test_offline_upload_requires_ai_processing_consent(self):
-        upload = SimpleUploadedFile("passport.png", b"fake-image", content_type="image/png")
+        upload = png_upload()
         response = self.client.post(reverse("core:offline_upload"), {"file": upload, "doc_type": "passport"})
         self.assertEqual(response.status_code, 400)
+
+    def test_offline_upload_rejects_invalid_image_content(self):
+        upload = SimpleUploadedFile("fake.png", b"not-an-image", content_type="image/png")
+        response = self.client.post(reverse("core:offline_upload"), {
+            "file": upload, "doc_type": "passport", "confirm_ai_processing": "1",
+        })
+        self.assertEqual(response.status_code, 400)
+
+    @override_settings(DEBUG=False, AI_PROVIDER_APPROVED_FOR_PERSONAL_DATA=False)
+    def test_production_upload_is_blocked_until_provider_is_approved(self):
+        response = self.client.post(reverse("core:offline_upload"), {
+            "file": png_upload(), "doc_type": "passport", "confirm_ai_processing": "1",
+        })
+        self.assertEqual(response.status_code, 503)
 
     @patch("core.tasks.enqueue_document_processing")
     def test_offline_upload_returns_queued_document_and_status_urls(self, enqueue):
         enqueue.return_value = Mock(id="celery-task-1")
-        upload = SimpleUploadedFile("passport.png", b"fake-image", content_type="image/png")
+        upload = png_upload()
         response = self.client.post(reverse("core:offline_upload"), {
             "file": upload, "doc_type": "passport", "confirm_ai_processing": "1",
+            "offline_id": "test-offline-upload-1",
         })
         self.assertEqual(response.status_code, 202)
         payload = response.json()
@@ -178,6 +207,134 @@ class AsyncUploadApiTests(TestCase):
         self.assertIn("status_url", payload["document"])
         self.assertIn("detail_url", payload["document"])
         enqueue.assert_called_once()
+
+    @patch("core.tasks.enqueue_document_processing")
+    def test_offline_upload_retry_with_same_id_does_not_duplicate_document(self, enqueue):
+        enqueue.return_value = Mock(id="celery-task-2")
+        payload = {
+            "doc_type": "passport", "confirm_ai_processing": "1",
+            "offline_id": "stable-retry-id-2",
+        }
+        first = self.client.post(reverse("core:offline_upload"), {**payload, "file": png_upload("passport.png")})
+        second = self.client.post(reverse("core:offline_upload"), {**payload, "file": png_upload("passport.png")})
+        self.assertEqual(first.status_code, 202)
+        self.assertEqual(second.status_code, 200)
+        self.assertEqual(first.json()["document"]["id"], second.json()["document"]["id"])
+        self.assertEqual(Document.objects.filter(user=self.user, offline_id="stable-retry-id-2").count(), 1)
+        enqueue.assert_called_once()
+
+
+class DocumentRevisionAndSyncTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(username="revision-reader", password="StrongPass123!")
+        self.other = User.objects.create_user(username="revision-other", password="StrongPass123!")
+        self.client.force_login(self.user)
+        self.document = Document.objects.create(
+            user=self.user, doc_type="passport",
+            extracted_data={"page_1": {"Full Name": "Original Name"}},
+        )
+
+    def test_edits_preserve_original_extraction_and_revision(self):
+        self.document.update_user_data(
+            {"page_1": {"Full Name": "Corrected Name"}}, expected_revision=1
+        )
+        self.document.refresh_from_db()
+        self.assertEqual(self.document.extracted_data["page_1"]["Full Name"], "Original Name")
+        self.assertEqual(self.document.user_edited_data["page_1"]["Full Name"], "Corrected Name")
+        self.assertEqual(self.document.revision, 2)
+        with self.assertRaises(DocumentRevisionConflict):
+            self.document.update_user_data({"page_1": {}}, expected_revision=1)
+
+    def test_edit_form_save_preserves_original_extraction_and_checks_revision(self):
+        self.document.extracted_data = {"page_1": {"Full Name": "Original Name"}}
+        self.document.save()
+        form = DocumentEditForm(
+            data={
+                "user_edited_data": __import__("json").dumps(
+                    {"page_1": {"Full Name": "Corrected Name"}}
+                ),
+                "expected_revision": "1",
+            },
+            instance=self.document,
+        )
+        self.assertTrue(form.is_valid(), form.errors)
+        form.save()
+        self.document.refresh_from_db()
+        self.assertEqual(self.document.extracted_data["page_1"]["Full Name"], "Original Name")
+        self.assertEqual(self.document.user_edited_data["page_1"]["Full Name"], "Corrected Name")
+        self.assertEqual(self.document.revision, 2)
+
+    def test_offline_api_requires_revision_and_returns_conflict(self):
+        url = reverse("core:offline_documents_api")
+        body = {"id": self.document.pk, "data": {"user_edited_data": {"page_1": {"Full Name": "One"}}}}
+        missing_revision = self.client.put(url, data=__import__("json").dumps(body), content_type="application/json")
+        self.assertEqual(missing_revision.status_code, 400)
+        body["expected_revision"] = 1
+        accepted = self.client.put(url, data=__import__("json").dumps(body), content_type="application/json")
+        self.assertEqual(accepted.status_code, 200)
+        body["expected_revision"] = 1
+        stale = self.client.put(url, data=__import__("json").dumps(body), content_type="application/json")
+        self.assertEqual(stale.status_code, 409)
+
+    def test_public_share_masks_recognized_identifiers(self):
+        from datetime import timedelta
+        from django.utils import timezone
+        from .models import SharedLink
+        self.document.extracted_data = {
+            "page_1": {
+                "Full Name": "Example Person",
+                "Aadhaar Number": "1234 5678 9012",
+                "PAN Number": "ABCDE1234F",
+            }
+        }
+        self.document.save()
+        link = SharedLink.objects.create(
+            document=self.document, expires_at=timezone.now() + timedelta(hours=1)
+        )
+        response = self.client.get(reverse("core:view_shared_document", kwargs={"token": link.token}))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "XXXX-XXXX-9012")
+        self.assertContains(response, "AB******4F")
+        self.assertNotContains(response, "1234 5678 9012")
+        self.assertNotContains(response, "ABCDE1234F")
+
+    def test_json_export_preserves_extraction_and_corrections_separately(self):
+        self.document.ai_extracted_json = {"page_1": {"Full Name": "Original Name"}}
+        self.document.user_edited_data = {"page_1": {"Full Name": "Corrected Name"}}
+        self.document.save()
+        response = self.client.get(reverse("core:export_document_json", kwargs={"pk": self.document.pk}))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response["Content-Type"], "application/json; charset=utf-8")
+        payload = __import__("json").loads(response.content)
+        self.assertEqual(payload["extraction"]["fields"]["page_1"]["Full Name"], "Original Name")
+        self.assertEqual(payload["corrections"]["page_1"]["Full Name"], "Corrected Name")
+
+    def test_bulk_zip_json_keeps_extraction_and_corrections_separate(self):
+        import io
+        import zipfile
+        self.document.ai_extracted_json = {"page_1": {"Full Name": "Original Name"}}
+        self.document.user_edited_data = {"page_1": {"Full Name": "Corrected Name"}}
+        self.document.save()
+
+        response = self.client.post(
+            reverse("core:export_documents"),
+            {"doc_ids": [str(self.document.pk)]},
+        )
+        self.assertEqual(response.status_code, 200)
+        with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+            payload = __import__("json").loads(archive.read(f"document_{self.document.pk}/data.json"))
+        self.assertEqual(payload["extraction"]["fields"]["page_1"]["Full Name"], "Original Name")
+        self.assertEqual(payload["corrections"]["page_1"]["Full Name"], "Corrected Name")
+        self.assertEqual(payload["current_fields"]["page_1"]["Full Name"], "Corrected Name")
+
+    def test_offline_api_delete_is_owner_scoped(self):
+        url = reverse("core:offline_documents_api")
+        other_doc = Document.objects.create(user=self.other, doc_type="passport")
+        response = self.client.delete(url, data=__import__("json").dumps({"id": other_doc.pk}), content_type="application/json")
+        self.assertEqual(response.status_code, 404)
+        response = self.client.delete(url, data=__import__("json").dumps({"id": self.document.pk}), content_type="application/json")
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(Document.objects.filter(pk=self.document.pk).exists())
 
 
 class ModelMetadataTests(SimpleTestCase):

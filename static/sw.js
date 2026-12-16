@@ -1,5 +1,5 @@
 // static/sw.js - Service Worker for offline support
-const CACHE_NAME = 'ask-me-v5'; // bumped: v3 accidentally precached a redirected
+const CACHE_NAME = 'ask-me-v6'; // bumped: v3 accidentally precached a redirected
 // response for "/" (login-gated route -> 302 -> login page), which Chrome
 // refuses to replay for navigation requests (net::ERR_FAILED for everyone).
 // Bumping the cache name forces activate() below to delete that poisoned

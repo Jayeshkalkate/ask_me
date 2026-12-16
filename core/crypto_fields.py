@@ -9,14 +9,11 @@ Design goals:
     instead of the raw dict once a key is configured. EncryptedTextField
     stores an encrypted string in the existing TextField column.
   - Backward compatible. Rows written before DOCUMENT_ENCRYPTION_KEY was
-    configured are plain dicts/text already sitting in the DB. Reading them
-    back simply returns the value as-is (decryption is tried first; if it
-    fails because the value was never encrypted, we fall through instead of
-    raising, so existing data keeps working).
-  - Opt-in but on by default once configured. If DOCUMENT_ENCRYPTION_KEY is
-    unset, both fields behave exactly like the stock Django fields they
-    subclass - nothing breaks in dev/test environments that haven't set a
-    key yet.
+    configured remain readable as legacy plaintext rows. New writes are
+    encrypted whenever a valid key is configured.
+  - Production startup refuses to run without a valid key (enforced in
+    ask_me/settings.py), so sensitive fields cannot silently fall back to
+    plaintext in a production deployment. Local development can opt in.
 
 Setup: generate a key once with
     python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
@@ -48,12 +45,8 @@ def _get_fernet():
     try:
         return Fernet(key.encode("utf-8") if isinstance(key, str) else key)
     except (ValueError, TypeError):
-        logger.error(
-            "DOCUMENT_ENCRYPTION_KEY is set but is not a valid Fernet key - "
-            "storing data UNENCRYPTED. Generate one with "
-            "Fernet.generate_key()."
-        )
-        return None
+        logger.exception("DOCUMENT_ENCRYPTION_KEY is invalid; refusing to store sensitive data unencrypted.")
+        raise
 
 
 class EncryptedJSONField(models.JSONField):
@@ -68,8 +61,8 @@ class EncryptedJSONField(models.JSONField):
             token = fernet.encrypt(plaintext).decode("utf-8")
             return super().get_prep_value(token)
         except (TypeError, ValueError):
-            logger.exception("Failed to encrypt JSON field value; storing as-is")
-            return super().get_prep_value(value)
+            logger.exception("Failed to encrypt JSON field value; refusing plaintext fallback")
+            raise
 
     def from_db_value(self, value, expression, connection):
         value = super().from_db_value(value, expression, connection)
@@ -108,8 +101,8 @@ class EncryptedTextField(models.TextField):
         try:
             return fernet.encrypt(value.encode("utf-8")).decode("utf-8")
         except (TypeError, ValueError):
-            logger.exception("Failed to encrypt text field value; storing as-is")
-            return value
+            logger.exception("Failed to encrypt text field value; refusing plaintext fallback")
+            raise
 
     def from_db_value(self, value, expression, connection):
         fernet = _get_fernet()

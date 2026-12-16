@@ -1,12 +1,59 @@
 // static/js/db.js - IndexedDB for offline document storage
 const DB_NAME = 'ask_me_db';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 
 class OfflineStorage {
     constructor() {
         this.db = null;
         this.isInitialized = false;
         this._initPromise = null;
+        this.activeUserId = (window.ASKME_USER_ID !== undefined && window.ASKME_USER_ID !== null)
+            ? String(window.ASKME_USER_ID) : '';
+        this._scopeReady = false;
+        this._scopePromise = null;
+    }
+
+    async _ensureAccountScope() {
+        const db = await this.init();
+        if (!this.activeUserId) {
+            throw new Error('Sign in to use private document storage on this device.');
+        }
+        if (this._scopeReady) return db;
+        if (this._scopePromise) return this._scopePromise;
+
+        this._scopePromise = new Promise((resolve, reject) => {
+            const transaction = db.transaction(['documents', 'sessions', 'pending_ops'], 'readwrite');
+            const documents = transaction.objectStore('documents');
+            const sessions = transaction.objectStore('sessions');
+            const pending = transaction.objectStore('pending_ops');
+            const request = sessions.get(1);
+            request.onsuccess = () => {
+                const prior = request.result && request.result.user_id !== undefined
+                    ? String(request.result.user_id) : '';
+                if (prior !== this.activeUserId) {
+                    // Never expose data from a previous account or claim
+                    // unscoped legacy records as belonging to the new user.
+                    documents.clear();
+                    pending.clear();
+                }
+                sessions.put({ id: 1, user_id: this.activeUserId, logged_in_at: new Date().toISOString() });
+            };
+            request.onerror = () => reject(request.error);
+            transaction.oncomplete = () => {
+                this._scopeReady = true;
+                this._scopePromise = null;
+                resolve(db);
+            };
+            transaction.onerror = () => {
+                this._scopePromise = null;
+                reject(transaction.error);
+            };
+            transaction.onabort = () => {
+                this._scopePromise = null;
+                reject(transaction.error || new Error('Could not initialise account-local storage.'));
+            };
+        });
+        return this._scopePromise;
     }
 
     async init() {
@@ -90,6 +137,15 @@ class OfflineStorage {
                         store.createIndex('synced', 'synced', { unique: false });
                     }
                 }
+
+                // Version 3: legacy browser caches were not reliably scoped to
+                // an authenticated account. Clear them once rather than risk
+                // showing one person's identity records to another account.
+                if (event.oldVersion < 3) {
+                    event.target.transaction.objectStore('documents').clear();
+                    event.target.transaction.objectStore('pending_ops').clear();
+                    event.target.transaction.objectStore('sessions').clear();
+                }
             };
         });
 
@@ -98,13 +154,18 @@ class OfflineStorage {
 
     // Document operations
     async saveDocument(docData) {
-        const db = await this.init();
+        const db = await this._ensureAccountScope();
         return new Promise((resolve, reject) => {
             const transaction = db.transaction(['documents'], 'readwrite');
             const store = transaction.objectStore('documents');
             
+            const localId = docData.id !== undefined && docData.id !== null
+                ? docData.id
+                : -Math.floor(Date.now() * 1000 + Math.random() * 1000);
             const doc = {
                 ...docData,
+                id: localId,
+                user_id: this.activeUserId,
                 created_at: docData.created_at || new Date().toISOString(),
                 processed: docData.processed || false,
                 synced: false
@@ -118,26 +179,29 @@ class OfflineStorage {
     }
 
     async getDocument(id) {
-        const db = await this.init();
+        const db = await this._ensureAccountScope();
         return new Promise((resolve, reject) => {
             const transaction = db.transaction(['documents'], 'readonly');
             const store = transaction.objectStore('documents');
             const request = store.get(id);
 
-            request.onsuccess = () => resolve(request.result);
+            request.onsuccess = () => {
+                const doc = request.result;
+                resolve(doc && String(doc.user_id) === this.activeUserId ? doc : null);
+            };
             request.onerror = () => reject(request.error);
         });
     }
 
     async getAllDocuments(options = {}) {
-        const db = await this.init();
+        const db = await this._ensureAccountScope();
         return new Promise((resolve, reject) => {
             const transaction = db.transaction(['documents'], 'readonly');
             const store = transaction.objectStore('documents');
             const request = store.getAll();
 
             request.onsuccess = () => {
-                let docs = request.result || [];
+                let docs = (request.result || []).filter(doc => String(doc.user_id) === this.activeUserId);
                 
                 // Apply filters
                 if (options.doc_type && options.doc_type !== 'all') {
@@ -169,8 +233,8 @@ class OfflineStorage {
         });
     }
 
-    async updateDocument(id, data) {
-        const db = await this.init();
+    async updateDocument(id, data, markUnsynced = true) {
+        const db = await this._ensureAccountScope();
         return new Promise((resolve, reject) => {
             const transaction = db.transaction(['documents'], 'readwrite');
             const store = transaction.objectStore('documents');
@@ -178,8 +242,8 @@ class OfflineStorage {
             const request = store.get(id);
             request.onsuccess = () => {
                 const doc = request.result;
-                if (!doc) {
-                    reject(new Error('Document not found'));
+                if (!doc || String(doc.user_id) !== this.activeUserId) {
+                    reject(new Error('Document not found for the active account'));
                     return;
                 }
                 
@@ -187,7 +251,7 @@ class OfflineStorage {
                     ...doc, 
                     ...data, 
                     updated_at: new Date().toISOString(),
-                    synced: false
+                    synced: markUnsynced ? false : (data.synced !== undefined ? data.synced : doc.synced)
                 };
                 const putRequest = store.put(updated);
                 putRequest.onsuccess = () => resolve(updated);
@@ -198,32 +262,67 @@ class OfflineStorage {
     }
 
     async deleteDocument(id) {
-        const db = await this.init();
+        const db = await this._ensureAccountScope();
         return new Promise((resolve, reject) => {
             const transaction = db.transaction(['documents'], 'readwrite');
             const store = transaction.objectStore('documents');
-            const request = store.delete(id);
-
-            request.onsuccess = () => resolve();
-            request.onerror = () => reject(request.error);
+            const getRequest = store.get(id);
+            getRequest.onsuccess = () => {
+                const doc = getRequest.result;
+                if (doc && String(doc.user_id) === this.activeUserId) store.delete(id);
+                resolve();
+            };
+            getRequest.onerror = () => reject(getRequest.error);
         });
     }
 
     async clearAllDocuments() {
-        const db = await this.init();
+        const db = await this._ensureAccountScope();
         return new Promise((resolve, reject) => {
             const transaction = db.transaction(['documents'], 'readwrite');
             const store = transaction.objectStore('documents');
-            const request = store.clear();
+            const request = store.index('user_id').openCursor(IDBKeyRange.only(this.activeUserId));
+            request.onsuccess = () => {
+                const cursor = request.result;
+                if (cursor) {
+                    cursor.delete();
+                    cursor.continue();
+                }
+            };
+            transaction.oncomplete = () => resolve();
+            transaction.onerror = () => reject(transaction.error);
+        });
+    }
 
-            request.onsuccess = () => resolve();
-            request.onerror = () => reject(request.error);
+    async clearCurrentUserData() {
+        const db = await this._ensureAccountScope();
+        return new Promise((resolve, reject) => {
+            const transaction = db.transaction(['documents', 'pending_ops', 'sessions'], 'readwrite');
+            const docs = transaction.objectStore('documents');
+            const ops = transaction.objectStore('pending_ops');
+            const sessions = transaction.objectStore('sessions');
+            const docCursor = docs.index('user_id').openCursor(IDBKeyRange.only(this.activeUserId));
+            docCursor.onsuccess = () => {
+                const cursor = docCursor.result;
+                if (cursor) { cursor.delete(); cursor.continue(); }
+            };
+            const opCursor = ops.openCursor();
+            opCursor.onsuccess = () => {
+                const cursor = opCursor.result;
+                if (cursor) {
+                    if (String(cursor.value.user_id) === this.activeUserId) cursor.delete();
+                    cursor.continue();
+                }
+            };
+            sessions.delete(1);
+            transaction.oncomplete = () => { this._scopeReady = false; resolve(); };
+            transaction.onerror = () => reject(transaction.error);
         });
     }
 
     // Session management
     async saveSession(userData) {
-        const db = await this.init();
+        const db = await this._ensureAccountScope();
         return new Promise((resolve, reject) => {
             const transaction = db.transaction(['sessions'], 'readwrite');
             const store = transaction.objectStore('sessions');
@@ -244,7 +343,7 @@ class OfflineStorage {
     }
 
     async getSession() {
-        const db = await this.init();
+        const db = await this._ensureAccountScope();
         return new Promise((resolve, reject) => {
             const transaction = db.transaction(['sessions'], 'readonly');
             const store = transaction.objectStore('sessions');
@@ -256,7 +355,7 @@ class OfflineStorage {
     }
 
     async clearSession() {
-        const db = await this.init();
+        const db = await this._ensureAccountScope();
         return new Promise((resolve, reject) => {
             const transaction = db.transaction(['sessions'], 'readwrite');
             const store = transaction.objectStore('sessions');
@@ -269,37 +368,56 @@ class OfflineStorage {
 
     // Pending operations
     async addPendingOperation(type, data) {
-        const db = await this.init();
+        const db = await this._ensureAccountScope();
         return new Promise((resolve, reject) => {
             const transaction = db.transaction(['pending_ops'], 'readwrite');
             const store = transaction.objectStore('pending_ops');
-            
-            const request = store.add({
-                type: type,
-                data: data,
-                created_at: new Date().toISOString(),
-                retry_count: 0
-            });
-
-            request.onsuccess = () => resolve(request.result);
-            request.onerror = () => reject(request.error);
+            const allRequest = store.getAll();
+            allRequest.onsuccess = () => {
+                const operationKey = (type === 'UPDATE_DOCUMENT')
+                    ? `${type}:${data.id}`
+                    : (type === 'sync_document' ? `${type}:${data.localId}` : null);
+                const existing = operationKey && (allRequest.result || []).find(op =>
+                    String(op.user_id) === this.activeUserId && op.operation_key === operationKey
+                );
+                if (existing) {
+                    existing.data = data;
+                    existing.created_at = new Date().toISOString();
+                    existing.retry_count = 0;
+                    store.put(existing);
+                    resolve(existing.id);
+                    return;
+                }
+                const request = store.add({
+                    type,
+                    user_id: this.activeUserId,
+                    operation_key: operationKey,
+                    data,
+                    created_at: new Date().toISOString(),
+                    retry_count: 0
+                });
+                request.onsuccess = () => resolve(request.result);
+                request.onerror = () => reject(request.error);
+            };
+            allRequest.onerror = () => reject(allRequest.error);
+            transaction.onerror = () => reject(transaction.error);
         });
     }
 
     async getPendingOperations() {
-        const db = await this.init();
+        const db = await this._ensureAccountScope();
         return new Promise((resolve, reject) => {
             const transaction = db.transaction(['pending_ops'], 'readonly');
             const store = transaction.objectStore('pending_ops');
             const request = store.getAll();
 
-            request.onsuccess = () => resolve(request.result || []);
+            request.onsuccess = () => resolve((request.result || []).filter(op => String(op.user_id) === this.activeUserId));
             request.onerror = () => reject(request.error);
         });
     }
 
     async clearPendingOperation(id) {
-        const db = await this.init();
+        const db = await this._ensureAccountScope();
         return new Promise((resolve, reject) => {
             const transaction = db.transaction(['pending_ops'], 'readwrite');
             const store = transaction.objectStore('pending_ops');
@@ -313,7 +431,7 @@ class OfflineStorage {
     // Increments retry_count on a pending_ops entry (NOT a document — fixes
     // the old pwa.js bug that called updateDocument() with a pending-op id).
     async incrementPendingOperationRetry(id) {
-        const db = await this.init();
+        const db = await this._ensureAccountScope();
         return new Promise((resolve, reject) => {
             const transaction = db.transaction(['pending_ops'], 'readwrite');
             const store = transaction.objectStore('pending_ops');
@@ -341,12 +459,13 @@ class OfflineStorage {
     // filling in an id when one is absent, passing an explicit `id` here
     // makes store.put() behave as a true upsert-by-server-id.
     async upsertDocument(docData) {
-        const db = await this.init();
+        const db = await this._ensureAccountScope();
         return new Promise((resolve, reject) => {
             const transaction = db.transaction(['documents'], 'readwrite');
             const store = transaction.objectStore('documents');
             const doc = {
                 ...docData,
+                user_id: this.activeUserId,
                 created_at: docData.created_at || new Date().toISOString(),
                 processed: docData.processed || false,
                 synced: true,
@@ -363,7 +482,7 @@ class OfflineStorage {
     // available to the offline chatbot without needing a network
     // connection at question-answering time.
     async upsertDocuments(docsArray) {
-        const db = await this.init();
+        const db = await this._ensureAccountScope();
         return new Promise((resolve, reject) => {
             const transaction = db.transaction(['documents'], 'readwrite');
             const store = transaction.objectStore('documents');
@@ -372,13 +491,29 @@ class OfflineStorage {
             transaction.onerror = () => reject(transaction.error);
             for (const docData of (docsArray || [])) {
                 if (!docData || docData.id === undefined || docData.id === null) continue;
-                store.put({
-                    ...docData,
-                    created_at: docData.created_at || new Date().toISOString(),
-                    processed: docData.processed || false,
-                    synced: true,
-                });
-                count += 1;
+                const getRequest = store.get(docData.id);
+                getRequest.onsuccess = () => {
+                    const existing = getRequest.result;
+                    if (existing && String(existing.user_id) === this.activeUserId && existing.synced === false) {
+                        // Never overwrite an unsynced local edit/upload with a
+                        // stale pull. Save the server snapshot for explicit review.
+                        const next = { ...existing };
+                        if (!existing.file_blob && Number(docData.revision || 1) !== Number(existing.revision || 1)) {
+                            next.sync_conflict = true;
+                            next.server_version = docData;
+                        }
+                        store.put(next);
+                        return;
+                    }
+                    store.put({
+                        ...docData,
+                        user_id: this.activeUserId,
+                        created_at: docData.created_at || new Date().toISOString(),
+                        processed: docData.processed || false,
+                        synced: true,
+                    });
+                    count += 1;
+                };
             }
         });
     }

@@ -7,8 +7,9 @@ processing and scheduled expiry reminders.
 
 ## Local Docker Compose
 
-1. Copy `.env.example` to `.env`. Set `SECRET_KEY`, `GEMINI_API_KEY`, and (for
-   encrypted extracted fields) a stable `DOCUMENT_ENCRYPTION_KEY`.
+1. Copy `.env.example` to `.env`. Set `SECRET_KEY` and `GEMINI_API_KEY` as
+   needed. For production-like local testing, generate a stable
+   `DOCUMENT_ENCRYPTION_KEY`; it is mandatory whenever `DEBUG=False`.
 2. Run `docker compose up --build`. Compose starts PostgreSQL, Redis, Django, a
    Celery worker and Celery Beat.
 3. Open `http://localhost:8000`. The first web start runs migrations and
@@ -17,19 +18,25 @@ processing and scheduled expiry reminders.
 ## Render deployment
 
 Set `REDIS_URL` on the web service, the worker and Beat process. A Redis URL
-   usually uses `rediss://` for TLS on managed providers. Keep the same database,
-   Gemini, encryption and storage environment variables on all three processes.
+usually uses `rediss://` for TLS on managed providers. Keep the same database,
+Gemini, `DOCUMENT_ENCRYPTION_KEY`, provider approval flag and storage environment
+variables on all three processes. Generate the Fernet key once and copy the exact
+same value to every process; different keys make encrypted records unreadable.
+When `DEBUG=False`, `DOCUMENT_ENCRYPTION_KEY` is required at startup, including
+for the build-time `collectstatic` command. Keep
+`AI_PROVIDER_APPROVED_FOR_PERSONAL_DATA=False` until the configured provider's
+current terms and intended use have been reviewed. When false, extraction and
+external AI-assisted Q&A/embedding operations are blocked; local exact-field and
+fuzzy document lookup remain available.
 
-Create two additional Render services from the same repository and branch:
-
-- Background Worker command: `celery -A ask_me worker --loglevel=INFO --concurrency=2`
-- Background Beat command: `celery -A ask_me beat --loglevel=INFO`
-
-Use the same build command as the web service (`pip install -r requirements.txt`).
-Render Background Workers/paid compute may incur charges; do not create them
-unless you accept the plan cost. The web process alone cannot consume the Celery
-queue. Without a running worker, uploads remain queued. Without Beat, expiry
-email reminders do not run automatically.
+The root `render.yaml` declares both a background worker and a separate Beat
+worker. They reuse environment variables from the web service so the database,
+Redis broker, encryption key, AI approval flag, provider key and storage settings
+stay aligned. The smallest listed background-worker plan is not free and incurs
+compute charges; review the current Render pricing and your expected usage before
+deploying. The web process alone cannot consume the Celery queue. Without a
+running worker, uploads remain queued. Without Beat, expiry email reminders do
+not run automatically.
 
 ## pgvector
 
@@ -43,7 +50,7 @@ If the database role cannot create extensions, Ask Me keeps encrypted JSON
 embeddings and falls back to per-user cosine search. If pgvector is available,
 search uses the database index.
 
-The embedding endpoint uses the same `GEMINI_API_KEY` as extraction and chat.
+The embedding endpoint uses the same `GEMINI_API_KEY` as extraction and optional AI chat, and is disabled in production while provider approval is false.
 The embedding model defaults to `gemini-embedding-2` with 768 dimensions.
 `GEMINI_EMBEDDING_VERSION` separately tags the model plus chunk/prompt format;
 retrieval filters on this tag so incompatible vectors are not mixed.
@@ -78,7 +85,8 @@ returns an error or no usable vector, the previous index is retained.
 ## Privacy boundary and consent
 
 Uploads require explicit consent because the original image/PDF is sent to
-Gemini for initial extraction. The app cannot reliably redact all identifiers
+the configured AI provider for initial extraction when the production approval
+gate is enabled. The app cannot reliably redact all identifiers
 from an image before its first OCR/model pass; users should mask the source
 image/PDF themselves before upload when that is required. The redaction toggle
 is enabled by default for Q&A and semantic embedding requests, and masks common
