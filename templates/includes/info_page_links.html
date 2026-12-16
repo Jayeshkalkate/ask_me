@@ -1,0 +1,22 @@
+<section class="py-10 bg-[#F5F6FB] dark:bg-[#12152B] border-t border-[#E3E6F3] dark:border-[#1F2344]" aria-label="Related information pages">
+  <div class="container mx-auto px-4">
+    <div class="max-w-5xl mx-auto">
+      <h2 class="text-xl md:text-2xl font-bold text-[#0E1130] dark:text-[#F5F6FB] mb-2">Explore ASK_ME</h2>
+      <p class="text-sm text-[#444A6D] dark:text-[#9CA2C4] mb-5">Find out more about the platform, get in touch, or review the policies that explain how it works.</p>
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        <a href="{% url 'aboutus' %}" class="info-page-link">
+          <i class="fas fa-circle-info" aria-hidden="true"></i><span><strong>About &amp; Services</strong><small>What ASK_ME offers</small></span>
+        </a>
+        <a href="{% url 'contactus' %}" class="info-page-link">
+          <i class="fas fa-envelope" aria-hidden="true"></i><span><strong>Contact</strong><small>Reach the ASK_ME team</small></span>
+        </a>
+        <a href="{% url 'privacy_policy' %}" class="info-page-link">
+          <i class="fas fa-shield-halved" aria-hidden="true"></i><span><strong>Privacy &amp; data controls</strong><small>Understand your data</small></span>
+        </a>
+        <a href="{% url 'termsandconditions' %}" class="info-page-link">
+          <i class="fas fa-file-contract" aria-hidden="true"></i><span><strong>Terms &amp; conditions</strong><small>Read the service terms</small></span>
+        </a>
+      </div>
+    </div>
+  </div>
+</section>

@@ -115,7 +115,8 @@ def contact(request):
     return render(request, "contact.html")
 
 def services(request):
-    return render(request, "services.html")
+    """Keep the old Services URL working while consolidating it into About."""
+    return redirect("/aboutus/#services")
 
 def privacy_policy(request):
     return render(request, "privacy_policy.html")

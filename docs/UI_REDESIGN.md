@@ -23,3 +23,12 @@ and indigo-tinted neutrals instead of flat grey.
 on buttons, chips, cards and nav. All of it is switched off under `prefers-reduced-motion`.
 
 Service-worker cache bumped to `ask-me-v5` so installed PWAs pick up the new stylesheet.
+
+## December 2026 navigation, footer and chat layout update
+
+- Public information navigation is now in the global header: About & Services, Contact, Privacy & data controls, and Terms & conditions.
+- The former Services content is consolidated into the About page under `#services`; the legacy `/services/` route redirects to that section.
+- About, Contact, Privacy and Terms pages share a related-page navigation section so visitors can move between them without returning to the footer.
+- The global footer contains only a centred copyright line and the requested developer credit. The DEVJAYESH name links to `https://devjayesh-portfolio.netlify.app/`.
+- The chatbot is an edge-to-edge workspace below the site header. The minimise button, floating reopen launcher and their JavaScript/CSS behaviour have been removed. On the chat page, the mobile bottom navigation is hidden so it cannot overlap the composer.
+

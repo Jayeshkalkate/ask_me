@@ -516,7 +516,7 @@
   </style>
   <link rel="stylesheet" href="{% static 'css/askme-ui.css' %}" />
 </head>
-<body class="bg-light-bg dark:bg-dark-bg text-light-text dark:text-dark-text transition-colors duration-300">
+<body class="bg-light-bg dark:bg-dark-bg text-light-text dark:text-dark-text transition-colors duration-300 {% block body_class %}{% endblock %}">
   <div class="page-progress" id="pageProgress" aria-hidden="true"></div>
   <div class="askme-loader" id="globalPageLoader" aria-hidden="true">
     <div class="askme-loader-card" role="status" aria-live="polite">
@@ -564,6 +564,27 @@
 
         <!-- Navigation Links -->
         <ul class="nav-links" id="navLinks" role="menubar">
+          <!-- Public information pages: About includes the Services overview. -->
+          <li role="none">
+            <a href="{% url 'aboutus' %}" role="menuitem" class="{% if request.resolver_match.url_name == 'aboutus' or request.resolver_match.url_name == 'services' %}active{% endif %}">
+              <i class="fas fa-circle-info" aria-hidden="true"></i> About &amp; Services
+            </a>
+          </li>
+          <li role="none">
+            <a href="{% url 'contactus' %}" role="menuitem" class="{% if request.resolver_match.url_name == 'contactus' %}active{% endif %}">
+              <i class="fas fa-envelope" aria-hidden="true"></i> Contact
+            </a>
+          </li>
+          <li role="none">
+            <a href="{% url 'privacy_policy' %}" role="menuitem" class="{% if request.resolver_match.url_name == 'privacy_policy' %}active{% endif %}">
+              <i class="fas fa-shield-halved" aria-hidden="true"></i> Privacy &amp; data controls
+            </a>
+          </li>
+          <li role="none">
+            <a href="{% url 'termsandconditions' %}" role="menuitem" class="{% if request.resolver_match.url_name == 'termsandconditions' %}active{% endif %}">
+              <i class="fas fa-file-contract" aria-hidden="true"></i> Terms &amp; conditions
+            </a>
+          </li>
           <!-- Theme Toggle -->
           <li role="none">
             <button id="themeToggleBtn" class="theme-toggle-btn" role="menuitem" aria-label="Toggle theme" title="Switch between dark and light mode">
@@ -650,33 +671,12 @@
   <!-- ===== FOOTER ===== -->
   <footer class="site-footer" role="contentinfo">
     <div class="container">
-      <div class="footer-grid">
-        <div>
-          <div class="footer-brand">ASK<span class="brand-us">_</span>ME</div>
-          <p class="footer-note">Keep your important documents in one private place, and ask for any detail in plain words.</p>
-        </div>
-        <nav aria-label="Product">
-          <h4>Workspace</h4>
-          <ul>
-            <li><a href="{% url 'core:index' %}">Ask a question</a></li>
-            <li><a href="{% url 'core:document_library' %}">My documents</a></li>
-            <li><a href="{% url 'core:upload' %}">Upload a document</a></li>
-          </ul>
-        </nav>
-        <nav aria-label="Company">
-          <h4>About</h4>
-          <ul>
-            <li><a href="{% url 'aboutus' %}">About ASK_ME</a></li>
-            <li><a href="{% url 'services' %}">Services</a></li>
-            <li><a href="{% url 'contactus' %}">Contact</a></li>
-            <li><a href="{% url 'privacy_policy' %}">Privacy &amp; data controls</a></li>
-            <li><a href="{% url 'termsandconditions' %}">Terms</a></li>
-          </ul>
-        </nav>
-      </div>
-      <div class="footer-base">
-        <span>© 2026 ASK_ME. All rights reserved.</span>
-        <span>Your documents stay private to your account.</span>
+      <div class="footer-credit">
+        <p>© 2026 ASK_ME. All rights reserved.</p>
+        <p>Developed by
+          <a href="https://devjayesh-portfolio.netlify.app/" target="_blank" rel="noopener noreferrer">DEVJAYESH</a>,
+          distributed by ASK_ME.
+        </p>
       </div>
     </div>
   </footer>
