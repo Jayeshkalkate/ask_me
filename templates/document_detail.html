@@ -5,13 +5,13 @@
 {% block content %}
 
 <div class="w-full max-w-6xl mx-auto py-8 px-4">
-    <div class="bg-white dark:bg-[#12152B] rounded-2xl shadow-lg p-6 transition-colors duration-300">
+    <div class="bg-white dark:bg-[#19251F] rounded-2xl shadow-lg p-6 transition-colors duration-300">
 
         <!-- ============================================================ -->
         <!-- HEADER -->
         <!-- ============================================================ -->
         <div class="mb-6 text-center">
-            <h1 class="text-[20px] font-bold text-[#0E1130] dark:text-[#F5F6FB] mb-2 transition-colors duration-300">
+            <h1 class="text-[20px] font-bold text-[#202B25] dark:text-[#FBF8F2] mb-2 transition-colors duration-300">
                 📄 Document Details
             </h1>
 
@@ -19,7 +19,7 @@
                 {% if has_user_edits|default:False %} 
                     bg-[#1F9D6C] text-white
                 {% else %} 
-                    bg-[#4F5BD5] text-white
+                    bg-[#684B68] text-white
                 {% endif %}">
                 {% if has_user_edits|default:False %} ✏️ Displaying Your Edited Data
                 {% else %} 📄 Displaying Originally Extracted Data {% endif %}
@@ -27,17 +27,17 @@
         </div>
 
         {% if not document.processed and document.processing_status != "failed" %}
-        <section id="processingPanel" class="mb-6 rounded-2xl border border-blue-200 dark:border-blue-900 bg-blue-50 dark:bg-blue-950/30 p-5" data-status-url="{% url 'core:document_processing_status' document.pk %}" aria-live="polite">
+        <section id="processingPanel" class="mb-6 rounded-2xl border border-plum-200 dark:border-plum-900 bg-plum-50 dark:bg-plum-950/30 p-5" data-status-url="{% url 'core:document_processing_status' document.pk %}" aria-live="polite">
             <div class="flex items-center gap-3 mb-3">
-                <span class="h-10 w-10 rounded-full bg-white dark:bg-blue-900/40 flex items-center justify-center text-blue-700 dark:text-blue-200 animate-spin-slow">✦</span>
+                <span class="h-10 w-10 rounded-full bg-white dark:bg-plum-900/40 flex items-center justify-center text-plum-700 dark:text-plum-200 animate-spin-slow">✦</span>
                 <div class="min-w-0 flex-1">
                     <h2 class="font-bold text-slate-900 dark:text-slate-100">Your document is being processed</h2>
                     <p id="processingMessage" class="text-sm text-slate-600 dark:text-slate-300">{{ document.processing_message|default:"Waiting for a worker" }}</p>
                 </div>
-                <span id="processingPercent" class="text-sm font-bold text-blue-700 dark:text-blue-200">{{ document.processing_progress }}%</span>
+                <span id="processingPercent" class="text-sm font-bold text-plum-700 dark:text-plum-200">{{ document.processing_progress }}%</span>
             </div>
-            <div class="h-3 overflow-hidden rounded-full bg-blue-100 dark:bg-slate-800" role="progressbar" aria-label="Document processing progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ document.processing_progress }}" id="processingProgressBar">
-                <div id="processingProgressFill" class="h-full rounded-full bg-gradient-to-r from-blue-600 to-cyan-500 transition-all duration-500" style="width: {{ document.processing_progress }}%"></div>
+            <div class="h-3 overflow-hidden rounded-full bg-plum-100 dark:bg-slate-800" role="progressbar" aria-label="Document processing progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ document.processing_progress }}" id="processingProgressBar">
+                <div id="processingProgressFill" class="h-full rounded-full bg-gradient-to-r from-plum-600 to-plum-500 transition-all duration-500" style="width: {{ document.processing_progress }}%"></div>
             </div>
             <p class="mt-2 text-xs text-slate-500 dark:text-slate-400">You can leave this page. The result will be saved in your document library.</p>
         </section>
@@ -73,45 +73,45 @@
         <!-- ============================================================ -->
         <!-- META INFO -->
         <!-- ============================================================ -->
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6 p-4 bg-[#F5F6FB] dark:bg-[#0B0D1C] rounded-xl text-[14px] leading-[1.5] transition-colors duration-300">
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6 p-4 bg-[#FBF8F2] dark:bg-[#111A15] rounded-xl text-[14px] leading-[1.5] transition-colors duration-300">
             <div>
-                <p class="text-[#1A1D3A] dark:text-[#E3E5F6]">
-                    <strong class="text-[#0E1130] dark:text-[#F5F6FB]">📁 Document Type:</strong> {{ document.get_doc_type_display }}
+                <p class="text-[#28332D] dark:text-[#EBEEE8]">
+                    <strong class="text-[#202B25] dark:text-[#FBF8F2]">📁 Document Type:</strong> {{ document.get_doc_type_display }}
                 </p>
-                <p class="text-[#1A1D3A] dark:text-[#E3E5F6]">
-                    <strong class="text-[#0E1130] dark:text-[#F5F6FB]">👤 Uploaded By:</strong> {{ document.user.username }}
+                <p class="text-[#28332D] dark:text-[#EBEEE8]">
+                    <strong class="text-[#202B25] dark:text-[#FBF8F2]">👤 Uploaded By:</strong> {{ document.user.username }}
                 </p>
-                <p class="text-[#1A1D3A] dark:text-[#E3E5F6]">
-                    <strong class="text-[#0E1130] dark:text-[#F5F6FB]">📅 Uploaded:</strong> {{ document.created_at|date:"M d, Y H:i" }}
+                <p class="text-[#28332D] dark:text-[#EBEEE8]">
+                    <strong class="text-[#202B25] dark:text-[#FBF8F2]">📅 Uploaded:</strong> {{ document.created_at|date:"M d, Y H:i" }}
                 </p>
             </div>
             <div>
                 {% if document.quality_score %}
-                <p class="text-[#1A1D3A] dark:text-[#E3E5F6]">
-                    <strong class="text-[#0E1130] dark:text-[#F5F6FB]">⭐ Quality Score:</strong> {{ document.quality_score|floatformat:2 }}/1.0
+                <p class="text-[#28332D] dark:text-[#EBEEE8]">
+                    <strong class="text-[#202B25] dark:text-[#FBF8F2]">⭐ Quality Score:</strong> {{ document.quality_score|floatformat:2 }}/1.0
                 </p>
                 {% endif %}
-                <p class="text-[#1A1D3A] dark:text-[#E3E5F6]">
-                    <strong class="text-[#0E1130] dark:text-[#F5F6FB]">🔄 Status:</strong>
+                <p class="text-[#28332D] dark:text-[#EBEEE8]">
+                    <strong class="text-[#202B25] dark:text-[#FBF8F2]">🔄 Status:</strong>
                     {% if has_user_edits|default:False %}
                         <span class="text-[#1F9D6C] font-medium">Edited by User</span>
                     {% else %}
-                        <span class="text-[#4F5BD5] font-medium">Original Extraction</span>
+                        <span class="text-[#684B68] font-medium">Original Extraction</span>
                     {% endif %}
                 </p>
                 {% if document.processed %}
-                <p class="text-[#1A1D3A] dark:text-[#E3E5F6]">
-                    <strong class="text-[#0E1130] dark:text-[#F5F6FB]">✅ Processed:</strong> {{ document.processed_at|date:"M d, Y H:i"|default:"Yes" }}
+                <p class="text-[#28332D] dark:text-[#EBEEE8]">
+                    <strong class="text-[#202B25] dark:text-[#FBF8F2]">✅ Processed:</strong> {{ document.processed_at|date:"M d, Y H:i"|default:"Yes" }}
                 </p>
                 {% endif %}
             </div>
         </div>
 
-        <div id="syncConflictNotice" class="hidden mb-5 rounded-xl border border-[#F2A900] bg-[#FFF7DF] dark:bg-[#2A2414] p-4" role="alert" aria-live="polite">
+        <div id="syncConflictNotice" class="hidden mb-5 rounded-xl border border-[#D28A5C] bg-[#FFF7DF] dark:bg-[#2A2414] p-4" role="alert" aria-live="polite">
             <h2 class="font-semibold text-[#5E4300] dark:text-[#FFE3A3]">Changes from another device need your attention</h2>
             <p class="mt-1 text-sm text-[#5E4300] dark:text-[#FFE3A3]">This browser has unsynchronised edits, but a newer version of this document exists in your ASK_ME account. Choose which version to keep.</p>
             <div class="mt-3 flex flex-wrap gap-2">
-                <button id="useServerVersionBtn" type="button" class="min-h-11 rounded-lg bg-[#4F5BD5] px-4 py-2 text-sm font-semibold text-white hover:bg-[#3E49BA]">Use latest account version</button>
+                <button id="useServerVersionBtn" type="button" class="min-h-11 rounded-lg bg-[#684B68] px-4 py-2 text-sm font-semibold text-white hover:bg-[#503A52]">Use latest account version</button>
                 <button id="keepLocalVersionBtn" type="button" class="min-h-11 rounded-lg border border-[#8A6A13] px-4 py-2 text-sm font-semibold text-[#5E4300] dark:text-[#FFE3A3]">Keep my edits and retry sync</button>
             </div>
             <p id="syncConflictStatus" class="mt-2 text-xs text-[#5E4300] dark:text-[#FFE3A3]"></p>
@@ -121,33 +121,33 @@
              streamed through an owner-checked Django endpoint, not a public
              media URL. On phones the preview stacks above the fields. -->
         <div class="grid grid-cols-1 lg:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)] gap-5 items-start mb-6">
-            <section class="rounded-xl border border-[#E3E6F3] dark:border-[#1F2344] bg-[#F5F6FB] dark:bg-[#0B0D1C] p-3 lg:sticky lg:top-24" aria-label="Original document preview">
+            <section class="rounded-xl border border-[#E9E1D6] dark:border-[#26372D] bg-[#FBF8F2] dark:bg-[#111A15] p-3 lg:sticky lg:top-24" aria-label="Original document preview">
                 <details id="documentPreviewDetails" open>
-                    <summary class="min-h-11 cursor-pointer list-none flex items-center justify-between gap-3 rounded-lg px-2 py-1 font-semibold text-[#1A1D3A] dark:text-[#E3E5F6] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#4F5BD5]">
-                        <span>Original document <small class="ml-1 font-normal text-[#686E90] dark:text-[#9CA2C4] lg:hidden">(tap to expand)</small></span>
+                    <summary class="min-h-11 cursor-pointer list-none flex items-center justify-between gap-3 rounded-lg px-2 py-1 font-semibold text-[#28332D] dark:text-[#EBEEE8] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#684B68]">
+                        <span>Original document <small class="ml-1 font-normal text-[#7A837B] dark:text-[#9DA59E] lg:hidden">(tap to expand)</small></span>
                         <span aria-hidden="true">⌄</span>
                     </summary>
                     <div class="mt-3">
                         {% if document.file %}
                         <div class="flex justify-end mb-2">
-                            <a class="min-h-11 inline-flex items-center px-3 text-sm font-medium text-[#4F5BD5] hover:underline" href="{% url 'core:document_file_preview' document.pk %}" target="_blank" rel="noopener">Open full size ↗</a>
+                            <a class="min-h-11 inline-flex items-center px-3 text-sm font-medium text-[#684B68] hover:underline" href="{% url 'core:document_file_preview' document.pk %}" target="_blank" rel="noopener">Open full size ↗</a>
                         </div>
                         {% if document.file_extension == ".pdf" %}
-                        <iframe src="{% url 'core:document_file_preview' document.pk %}#toolbar=1&navpanes=0" title="Original {{ document.get_doc_type_display }} PDF" class="w-full h-[320px] md:h-[520px] rounded-lg bg-white border border-[#E3E6F3] dark:border-[#1F2344]" loading="lazy"></iframe>
+                        <iframe src="{% url 'core:document_file_preview' document.pk %}#toolbar=1&navpanes=0" title="Original {{ document.get_doc_type_display }} PDF" class="w-full h-[320px] md:h-[520px] rounded-lg bg-white border border-[#E9E1D6] dark:border-[#26372D]" loading="lazy"></iframe>
                         {% else %}
-                        <div id="sourceImageViewport" class="max-h-[520px] overflow-auto rounded-lg bg-white border border-[#E3E6F3] dark:border-[#1F2344] p-2">
+                        <div id="sourceImageViewport" class="max-h-[520px] overflow-auto rounded-lg bg-white border border-[#E9E1D6] dark:border-[#26372D] p-2">
                             <img id="sourceDocumentImage" src="{% url 'core:document_file_preview' document.pk %}" alt="Original {{ document.get_doc_type_display }} image" class="mx-auto max-w-full h-auto origin-center" loading="lazy" />
                         </div>
                         <div class="mt-2 flex flex-wrap items-center gap-2" aria-label="Document image controls">
-                            <button type="button" data-preview-action="zoom-out" class="min-h-11 min-w-11 rounded-lg border border-[#E3E6F3] dark:border-[#1F2344] px-3" aria-label="Zoom out">−</button>
-                            <button type="button" data-preview-action="zoom-in" class="min-h-11 min-w-11 rounded-lg border border-[#E3E6F3] dark:border-[#1F2344] px-3" aria-label="Zoom in">＋</button>
-                            <button type="button" data-preview-action="rotate" class="min-h-11 rounded-lg border border-[#E3E6F3] dark:border-[#1F2344] px-3 text-sm">Rotate 90°</button>
-                            <button type="button" data-preview-action="reset" class="min-h-11 rounded-lg border border-[#E3E6F3] dark:border-[#1F2344] px-3 text-sm">Reset view</button>
+                            <button type="button" data-preview-action="zoom-out" class="min-h-11 min-w-11 rounded-lg border border-[#E9E1D6] dark:border-[#26372D] px-3" aria-label="Zoom out">−</button>
+                            <button type="button" data-preview-action="zoom-in" class="min-h-11 min-w-11 rounded-lg border border-[#E9E1D6] dark:border-[#26372D] px-3" aria-label="Zoom in">＋</button>
+                            <button type="button" data-preview-action="rotate" class="min-h-11 rounded-lg border border-[#E9E1D6] dark:border-[#26372D] px-3 text-sm">Rotate 90°</button>
+                            <button type="button" data-preview-action="reset" class="min-h-11 rounded-lg border border-[#E9E1D6] dark:border-[#26372D] px-3 text-sm">Reset view</button>
                         </div>
                         {% endif %}
-                        <p class="mt-2 text-xs text-[#686E90] dark:text-[#9CA2C4]">Only your authenticated account can access this preview. Zoom and rotate controls are available for image files.</p>
+                        <p class="mt-2 text-xs text-[#7A837B] dark:text-[#9DA59E]">Only your authenticated account can access this preview. Zoom and rotate controls are available for image files.</p>
                         {% else %}
-                        <div class="min-h-[220px] flex flex-col items-center justify-center text-center text-[#686E90] dark:text-[#9CA2C4]">
+                        <div class="min-h-[220px] flex flex-col items-center justify-center text-center text-[#7A837B] dark:text-[#9DA59E]">
                             <span class="text-4xl mb-2">📄</span>
                             <p>Original file is not available for preview.</p>
                         </div>
@@ -161,7 +161,7 @@
         <!-- ============================================================ -->
         {% if pages_data %}
         <div class="mb-6">
-            <h3 class="text-[18px] font-bold mb-4 flex items-center gap-2 text-[#0E1130] dark:text-[#F5F6FB] transition-colors duration-300">
+            <h3 class="text-[18px] font-bold mb-4 flex items-center gap-2 text-[#202B25] dark:text-[#FBF8F2] transition-colors duration-300">
                 🗂️ Document Fields
                 {% if has_user_edits|default:False %}
                 <span class="text-[12px] bg-[#1F9D6C] text-white px-2 py-1 rounded font-medium">User Edited</span>
@@ -169,13 +169,13 @@
             </h3>
 
             {% for page in pages_data %}
-            <div class="mb-6 border border-[#E3E6F3] dark:border-[#1F2344] rounded-xl p-4 bg-white dark:bg-[#12152B] transition-colors duration-300">
-                <h4 class="text-[18px] font-bold text-[#4F5BD5] dark:text-[#4F5BD5] mb-3 flex items-center justify-between flex-wrap gap-2">
+            <div class="mb-6 border border-[#E9E1D6] dark:border-[#26372D] rounded-xl p-4 bg-white dark:bg-[#19251F] transition-colors duration-300">
+                <h4 class="text-[18px] font-bold text-[#684B68] dark:text-[#CEB6D1] mb-3 flex items-center justify-between flex-wrap gap-2">
                     <span>{{ page.page_key|title }}</span>
                     {% if page.detection_confidence_pct %}
                     <span class="text-[12px] font-medium px-3 py-1 rounded-full
                         {% if page.detection_confidence_pct >= 75 %} bg-[#1F9D6C] text-white
-                        {% elif page.detection_confidence_pct >= 40 %} bg-[#F2A900] text-white
+                        {% elif page.detection_confidence_pct >= 40 %} bg-[#D28A5C] text-white
                         {% else %} bg-[#D8453B] text-white {% endif %}">
                         {% if page.detection_confidence_pct >= 75 %}✅{% elif page.detection_confidence_pct >= 40 %}⚠️{% else %}❓{% endif %}
                         {{ page.detection_confidence_pct }}% confident this is a {{ document.get_doc_type_display }}
@@ -184,15 +184,15 @@
                 </h4>
 
                 {% if page.detection_confidence_pct and page.detection_confidence_pct < 75 %}
-                <div class="mb-3 p-3 rounded-lg bg-[#F5F6FB] dark:bg-[#0B0D1C] border border-[#E3E6F3] dark:border-[#1F2344] text-[13px] text-[#444A6D] dark:text-[#9CA2C4]">
+                <div class="mb-3 p-3 rounded-lg bg-[#FBF8F2] dark:bg-[#111A15] border border-[#E9E1D6] dark:border-[#26372D] text-[13px] text-[#58645B] dark:text-[#9DA59E]">
                     We're not fully sure this was classified correctly. If the document type looks wrong,
-                    <a href="{% url 'core:reprocess_document' document.pk %}" class="text-[#4F5BD5] hover:underline font-medium">reprocess it with the correct type</a>.
+                    <a href="{% url 'core:reprocess_document' document.pk %}" class="text-[#684B68] hover:underline font-medium">reprocess it with the correct type</a>.
                 </div>
                 {% endif %}
 
                 <!-- Warnings -->
                 {% if page.metadata.warnings %}
-                <div class="mb-3 p-3 rounded-lg bg-[#F2A900] text-white text-[14px] leading-[1.5]">
+                <div class="mb-3 p-3 rounded-lg bg-[#D28A5C] text-white text-[14px] leading-[1.5]">
                     <strong>⚠️ Quality Warnings:</strong>
                     <ul class="list-disc list-inside mt-1">
                         {% for warning in page.metadata.warnings %}
@@ -206,20 +206,20 @@
                 {% if page.fields %}
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
                     {% for field in page.fields %}
-                    <div class="document-field-card flex justify-between items-start p-3 rounded-lg bg-[#F5F6FB] dark:bg-[#0B0D1C] border border-[#E3E6F3] dark:border-[#1F2344] hover:shadow-sm transition-all duration-200">
-                        <span class="font-semibold text-[14px] text-[#1A1D3A] dark:text-[#E3E5F6]">{{ field.0|title }}:</span>
-                        <span class="text-[14px] text-[#0E1130] dark:text-[#F5F6FB] text-right font-medium break-all">
+                    <div class="document-field-card flex justify-between items-start p-3 rounded-lg bg-[#FBF8F2] dark:bg-[#111A15] border border-[#E9E1D6] dark:border-[#26372D] hover:shadow-sm transition-all duration-200">
+                        <span class="font-semibold text-[14px] text-[#28332D] dark:text-[#EBEEE8]">{{ field.0|title }}:</span>
+                        <span class="text-[14px] text-[#202B25] dark:text-[#FBF8F2] text-right font-medium break-all">
                             {% if field.0|is_sensitive_field %}
                             <span class="document-sensitive-value" data-raw-value="{{ field.1|default_if_none:''|escape }}">{{ field.1|mask_sensitive_value:field.0 }}</span>
-                            <button type="button" class="ml-1 min-h-11 min-w-11 rounded-md px-2 text-xs text-[#4F5BD5] underline" data-sensitive-toggle aria-label="Reveal {{ field.0|escape }}">Reveal</button>
+                            <button type="button" class="ml-1 min-h-11 min-w-11 rounded-md px-2 text-xs text-[#684B68] underline" data-sensitive-toggle aria-label="Reveal {{ field.0|escape }}">Reveal</button>
                             {% else %}{{ field.1 }}{% endif %}
-                            {% if field.2 %}<small class="ml-2 inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold {% if field.2 >= 75 %}bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200{% else %}bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200{% endif %}">Evidence {{ field.2 }}%</small>{% endif %}
+                            {% if field.2 %}<small class="ml-2 inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold {% if field.2 >= 75 %}bg-plum-100 text-plum-800 dark:bg-plum-900/40 dark:text-plum-200{% else %}bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200{% endif %}">Evidence {{ field.2 }}%</small>{% endif %}
                         </span>
                     </div>
                     {% endfor %}
                 </div>
                 {% else %}
-                <div class="text-[14px] text-[#686E90] dark:text-[#686E90] italic">
+                <div class="text-[14px] text-[#7A837B] dark:text-[#7A837B] italic">
                     No fields extracted for this page.
                 </div>
                 {% endif %}
@@ -229,13 +229,13 @@
 
         <!-- Raw Text Toggle -->
         {% if document.extracted_text %}
-        <div class="mt-4 border-t border-[#E3E6F3] dark:border-[#1F2344] pt-4 transition-colors duration-300">
+        <div class="mt-4 border-t border-[#E9E1D6] dark:border-[#26372D] pt-4 transition-colors duration-300">
             <button onclick="toggleRawText()" 
-                    class="text-[14px] text-[#4F5BD5] dark:text-[#4F5BD5] hover:underline focus:outline-none font-medium">
+                    class="text-[14px] text-[#684B68] dark:text-[#CEB6D1] hover:underline focus:outline-none font-medium">
                 📄 Show / Hide Raw Extracted Text
             </button>
             <div id="rawTextContainer" 
-                 class="hidden mt-2 p-4 bg-[#F5F6FB] dark:bg-[#0B0D1C] rounded-lg overflow-auto max-h-60 text-[12px] font-mono text-[#1A1D3A] dark:text-[#E3E5F6] whitespace-pre-wrap transition-colors duration-300">
+                 class="hidden mt-2 p-4 bg-[#FBF8F2] dark:bg-[#111A15] rounded-lg overflow-auto max-h-60 text-[12px] font-mono text-[#28332D] dark:text-[#EBEEE8] whitespace-pre-wrap transition-colors duration-300">
                 {{ document.extracted_text|default:"No raw text available." }}
             </div>
         </div>
@@ -245,7 +245,7 @@
         <!-- No Data -->
         <div class="text-center py-12">
             <div class="text-5xl mb-4">📭</div>
-            <p class="text-[15px] text-[#686E90] dark:text-[#686E90]">No data extracted from this document.</p>
+            <p class="text-[15px] text-[#7A837B] dark:text-[#7A837B]">No data extracted from this document.</p>
             {% if document.error_message %}
             <p class="text-[14px] text-[#D8453B] mt-2">Error: {{ document.error_message }}</p>
             {% endif %}
@@ -257,18 +257,18 @@
         <!-- ============================================================ -->
         <!-- ACTION BUTTONS -->
         <!-- ============================================================ -->
-        <p class="mt-6 text-center text-xs text-[#686E90] dark:text-[#9CA2C4]">Exports contain unmasked document information. Store downloaded files securely and share them only with people you trust.</p>
-        <div class="flex flex-col md:flex-row gap-4 justify-center mt-3 pt-4 border-t border-[#E3E6F3] dark:border-[#1F2344] transition-colors duration-300">
+        <p class="mt-6 text-center text-xs text-[#7A837B] dark:text-[#9DA59E]">Exports contain unmasked document information. Store downloaded files securely and share them only with people you trust.</p>
+        <div class="flex flex-col md:flex-row gap-4 justify-center mt-3 pt-4 border-t border-[#E9E1D6] dark:border-[#26372D] transition-colors duration-300">
             <a href="{% url 'core:export_document_pdf' document.pk %}" class="flex-1 text-center px-6 py-3 bg-slate-700 hover:bg-slate-800 text-white rounded-xl font-semibold transition-all duration-200 shadow-md hover:shadow-lg active:scale-95">📄 Export PDF</a>
-            <a href="{% url 'core:export_document_json' document.pk %}" class="flex-1 text-center px-6 py-3 bg-[#4F5BD5] hover:bg-[#3E49BA] text-white rounded-xl font-semibold transition-all duration-200 shadow-md hover:shadow-lg active:scale-95">{ } Export JSON</a>
+            <a href="{% url 'core:export_document_json' document.pk %}" class="flex-1 text-center px-6 py-3 bg-[#684B68] hover:bg-[#503A52] text-white rounded-xl font-semibold transition-all duration-200 shadow-md hover:shadow-lg active:scale-95">{ } Export JSON</a>
             <a href="{% url 'core:edit_document' document.pk %}" 
-               class="flex-1 text-center px-6 py-3 bg-[#F2A900] hover:bg-[#D69500] text-[#1A1D3A] rounded-xl font-semibold transition-all duration-200 shadow-md hover:shadow-lg active:scale-95">
+               class="flex-1 text-center px-6 py-3 bg-[#D28A5C] hover:bg-[#D69500] text-[#28332D] rounded-xl font-semibold transition-all duration-200 shadow-md hover:shadow-lg active:scale-95">
                 ✏️ Edit Document Data
             </a>
 
             {% if can_reprocess|default:False and not has_user_edits|default:False %}
             <a href="{% url 'core:reprocess_document' document.pk %}" 
-               class="flex-1 text-center px-6 py-3 bg-[#4F5BD5] hover:bg-[#3E49BA] text-white rounded-xl font-semibold transition-all duration-200 shadow-md hover:shadow-lg active:scale-95">
+               class="flex-1 text-center px-6 py-3 bg-[#684B68] hover:bg-[#503A52] text-white rounded-xl font-semibold transition-all duration-200 shadow-md hover:shadow-lg active:scale-95">
                 🔄 Reprocess Document
             </a>
             {% endif %}
@@ -293,7 +293,7 @@
         <!-- ============================================================ -->
         <div class="text-center mt-6">
             <a href="{% url 'core:document_library' %}" 
-               class="inline-flex items-center gap-2 px-5 py-2 bg-[#4F5BD5] hover:bg-[#3E49BA] text-white rounded-xl font-medium transition-all duration-200 shadow-md hover:shadow-lg active:scale-95">
+               class="inline-flex items-center gap-2 px-5 py-2 bg-[#684B68] hover:bg-[#503A52] text-white rounded-xl font-medium transition-all duration-200 shadow-md hover:shadow-lg active:scale-95">
                 ← Back to Document Library
             </a>
         </div>

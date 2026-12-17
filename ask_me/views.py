@@ -72,12 +72,18 @@ def send_email_to_client(first_name, last_name, email, message):
     subject = "New Message from Client"
     full_message = f"Name: {first_name} {last_name}\nEmail: {email}\n\nMessage:\n{message}"
     from_address = settings.DEFAULT_FROM_EMAIL or settings.EMAIL_HOST_USER
+    recipient = getattr(settings, "CONTACT_RECIPIENT_EMAIL", "").strip()
+    if not recipient:
+        logging.getLogger(__name__).warning(
+            "Contact-form delivery skipped: CONTACT_RECIPIENT_EMAIL is not configured"
+        )
+        return False
     try:
         sent_count = send_mail(
             subject,
             full_message,
             from_address,
-            ["jayeshkalkate432@gmail.com"],
+            [recipient],
             fail_silently=False,
         )
         return bool(sent_count)

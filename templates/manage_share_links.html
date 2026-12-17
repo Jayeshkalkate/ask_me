@@ -2,12 +2,12 @@
 {% block content %}
 
 <div class="w-full max-w-3xl mx-auto py-8 px-4">
-    <div class="bg-white dark:bg-[#12152B] rounded-2xl shadow-lg p-6 transition-colors duration-300">
+    <div class="bg-white dark:bg-[#19251F] rounded-2xl shadow-lg p-6 transition-colors duration-300">
 
-        <h1 class="text-[20px] font-bold text-[#0E1130] dark:text-[#F5F6FB] mb-2">
+        <h1 class="text-[20px] font-bold text-[#202B25] dark:text-[#FBF8F2] mb-2">
             🔗 Share "{{ document.get_doc_type_display }}"
         </h1>
-        <p class="text-[14px] text-[#686E90] mb-6">
+        <p class="text-[14px] text-[#7A837B] mb-6">
             Anyone with a link below can view this document without logging in, until it expires or you revoke it.
         </p>
 
@@ -18,11 +18,11 @@
         {% endif %}
 
         <!-- Create new link -->
-        <form method="post" class="mb-8 p-4 bg-[#F5F6FB] dark:bg-[#0B0D1C] rounded-xl flex flex-wrap items-end gap-4">
+        <form method="post" class="mb-8 p-4 bg-[#FBF8F2] dark:bg-[#111A15] rounded-xl flex flex-wrap items-end gap-4">
             {% csrf_token %}
             <div>
-                <label class="block text-[13px] font-medium text-[#1A1D3A] dark:text-[#E3E5F6] mb-1">Link expires in</label>
-                <select name="duration" class="px-3 py-2 rounded-lg border border-[#E3E6F3] dark:border-[#1F2344] bg-white dark:bg-[#12152B] text-[14px]">
+                <label class="block text-[13px] font-medium text-[#28332D] dark:text-[#EBEEE8] mb-1">Link expires in</label>
+                <select name="duration" class="px-3 py-2 rounded-lg border border-[#E9E1D6] dark:border-[#26372D] bg-white dark:bg-[#19251F] text-[14px]">
                     <option value="1h">1 hour</option>
                     <option value="24h" selected>24 hours</option>
                     <option value="7d">7 days</option>
@@ -35,17 +35,17 @@
         </form>
 
         <!-- Active links -->
-        <h3 class="text-[16px] font-bold text-[#0E1130] dark:text-[#F5F6FB] mb-3">Active Links</h3>
+        <h3 class="text-[16px] font-bold text-[#202B25] dark:text-[#FBF8F2] mb-3">Active Links</h3>
         {% if active_links %}
         <div class="space-y-3">
             {% for link in active_links %}
-            <div class="p-4 rounded-xl border border-[#E3E6F3] dark:border-[#1F2344] flex flex-wrap items-center justify-between gap-3">
+            <div class="p-4 rounded-xl border border-[#E9E1D6] dark:border-[#26372D] flex flex-wrap items-center justify-between gap-3">
                 <div class="min-w-0">
                     <input type="text" readonly
                            value="{{ request.scheme }}://{{ request.get_host }}{% url 'core:view_shared_document' link.token %}"
                            onclick="this.select(); document.execCommand('copy');"
-                           class="w-full md:w-96 px-3 py-2 rounded-lg border border-[#E3E6F3] dark:border-[#1F2344] bg-[#F5F6FB] dark:bg-[#0B0D1C] text-[13px] font-mono cursor-pointer">
-                    <p class="text-[12px] text-[#686E90] mt-1">
+                           class="w-full md:w-96 px-3 py-2 rounded-lg border border-[#E9E1D6] dark:border-[#26372D] bg-[#FBF8F2] dark:bg-[#111A15] text-[13px] font-mono cursor-pointer">
+                    <p class="text-[12px] text-[#7A837B] mt-1">
                         {% if link.is_valid %}
                             Expires {{ link.expires_at|date:"M d, Y H:i" }} · {{ link.view_count }} view{{ link.view_count|pluralize }}
                         {% else %}
@@ -65,12 +65,12 @@
             {% endfor %}
         </div>
         {% else %}
-        <p class="text-[14px] text-[#686E90] italic">No active share links for this document yet.</p>
+        <p class="text-[14px] text-[#7A837B] italic">No active share links for this document yet.</p>
         {% endif %}
 
         <div class="text-center mt-8">
             <a href="{% url 'core:document_detail' document.pk %}"
-               class="inline-flex items-center gap-2 px-5 py-2 bg-[#4F5BD5] hover:bg-[#3E49BA] text-white rounded-xl font-medium transition-all duration-200 shadow-md active:scale-95">
+               class="inline-flex items-center gap-2 px-5 py-2 bg-[#684B68] hover:bg-[#503A52] text-white rounded-xl font-medium transition-all duration-200 shadow-md active:scale-95">
                 ← Back to Document
             </a>
         </div>

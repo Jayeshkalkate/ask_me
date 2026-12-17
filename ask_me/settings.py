@@ -131,6 +131,7 @@ else:
 EMAIL_BACKEND = "core.email_backends.BrevoEmailBackend"
 BREVO_API_KEY = env_str("BREVO_API_KEY", "")
 DEFAULT_FROM_EMAIL = env_str("DEFAULT_FROM_EMAIL", "")
+CONTACT_RECIPIENT_EMAIL = env_str("CONTACT_RECIPIENT_EMAIL", "")
 
 # Legacy SMTP settings - not used while EMAIL_BACKEND is BrevoEmailBackend above.
 EMAIL_HOST = "smtp.gmail.com"

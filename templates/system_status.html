@@ -33,7 +33,7 @@
             </h2>
             <div class="flex flex-wrap gap-2">
                 {% for doc_type in supported_doc_types %}
-                <span class="px-3 py-1 bg-indigo-100 dark:bg-indigo-900/30 text-indigo-700 dark:text-indigo-300 rounded-full text-sm">{{ doc_type }}</span>
+                <span class="px-3 py-1 bg-plum-100 dark:bg-plum-900/30 text-plum-700 dark:text-plum-300 rounded-full text-sm">{{ doc_type }}</span>
                 {% empty %}
                 <span class="text-gray-500 dark:text-gray-400">No document types loaded</span>
                 {% endfor %}
@@ -46,8 +46,8 @@
                 <span>📊</span> Your Statistics
             </h2>
             <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <div class="p-4 bg-blue-50 dark:bg-blue-900/20 rounded-xl text-center">
-                    <div class="text-3xl font-bold text-blue-600 dark:text-blue-400">{{ user_statistics.documents_uploaded }}</div>
+                <div class="p-4 bg-plum-50 dark:bg-plum-900/20 rounded-xl text-center">
+                    <div class="text-3xl font-bold text-plum-600 dark:text-plum-400">{{ user_statistics.documents_uploaded }}</div>
                     <div class="text-sm text-gray-600 dark:text-gray-400">Uploaded</div>
                 </div>
                 <div class="p-4 bg-green-50 dark:bg-green-900/20 rounded-xl text-center">
@@ -62,7 +62,7 @@
         </div>
 
         <div class="mt-8 text-center">
-            <a href="{% url 'core:index' %}" class="text-indigo-600 dark:text-indigo-400 hover:underline">← Back to Dashboard</a>
+            <a href="{% url 'core:index' %}" class="text-plum-600 dark:text-plum-400 hover:underline">← Back to Dashboard</a>
         </div>
     </div>
 </div>

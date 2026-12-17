@@ -46,6 +46,8 @@ services:
         sync: false
       - key: DEFAULT_FROM_EMAIL
         sync: false
+      - key: CONTACT_RECIPIENT_EMAIL
+        sync: false
       - key: REDACT_BEFORE_AI
         value: "true"
       - key: GEMINI_EMBEDDING_MODEL

@@ -1,9 +1,9 @@
 // static/sw.js - Service Worker for offline support
-const CACHE_NAME = 'ask-me-v6'; // bumped: v3 accidentally precached a redirected
-// response for "/" (login-gated route -> 302 -> login page), which Chrome
-// refuses to replay for navigation requests (net::ERR_FAILED for everyone).
-// Bumping the cache name forces activate() below to delete that poisoned
-// v3 cache for anyone who already has it registered.
+const CACHE_NAME = 'ask-me-v8'; // v8 refreshes the aubergine theme assets.
+// Changing the cache name forces installed clients to fetch updated CSS.
+// Earlier v3 also accidentally precached a redirected response for "/"
+// (a login-gated route -> 302 -> login page), which Chrome refuses to replay
+// for navigation requests. The active cache no longer includes that route.
 const STATIC_ASSETS = [
   // NOTE: '/' is intentionally NOT precached. It's a @login_required route
   // that 302-redirects to /account/login/ when logged out, and a fetch()

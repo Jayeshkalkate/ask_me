@@ -2,13 +2,13 @@
 {% block content %}
 
 <div class="w-full max-w-6xl mx-auto py-8 px-4">
-    <div class="bg-white dark:bg-[#12152B] rounded-2xl shadow-lg p-6 transition-colors duration-300">
+    <div class="bg-white dark:bg-[#19251F] rounded-2xl shadow-lg p-6 transition-colors duration-300">
 
         <div class="mb-6 text-center">
-            <div class="inline-block px-4 py-2 mb-3 rounded-xl text-[13px] font-medium bg-[#F2A900] text-white">
+            <div class="inline-block px-4 py-2 mb-3 rounded-xl text-[13px] font-medium bg-[#D28A5C] text-white">
                 🔗 Shared read-only view — {{ share_link.view_count }} view{{ share_link.view_count|pluralize }} so far
             </div>
-            <h1 class="text-[20px] font-bold text-[#0E1130] dark:text-[#F5F6FB]">
+            <h1 class="text-[20px] font-bold text-[#202B25] dark:text-[#FBF8F2]">
                 📄 {{ document.get_doc_type_display }}
             </h1>
         </div>
@@ -16,30 +16,30 @@
         {% if pages_data %}
         <div class="mb-6">
             {% for page in pages_data %}
-            <div class="mb-6 border border-[#E3E6F3] dark:border-[#1F2344] rounded-xl p-4">
-                <h4 class="text-[18px] font-bold text-[#4F5BD5] mb-3">{{ page.page_key|title }}</h4>
+            <div class="mb-6 border border-[#E9E1D6] dark:border-[#26372D] rounded-xl p-4">
+                <h4 class="text-[18px] font-bold text-[#684B68] mb-3">{{ page.page_key|title }}</h4>
                 {% if page.fields %}
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
                     {% for field in page.fields %}
-                    <div class="flex justify-between items-start p-3 rounded-lg bg-[#F5F6FB] dark:bg-[#0B0D1C] border border-[#E3E6F3] dark:border-[#1F2344]">
-                        <span class="font-semibold text-[14px] text-[#1A1D3A] dark:text-[#E3E5F6]">{{ field.0|title }}:</span>
-                        <span class="text-[14px] text-[#0E1130] dark:text-[#F5F6FB] text-right font-medium break-all">{{ field.1 }}</span>
+                    <div class="flex justify-between items-start p-3 rounded-lg bg-[#FBF8F2] dark:bg-[#111A15] border border-[#E9E1D6] dark:border-[#26372D]">
+                        <span class="font-semibold text-[14px] text-[#28332D] dark:text-[#EBEEE8]">{{ field.0|title }}:</span>
+                        <span class="text-[14px] text-[#202B25] dark:text-[#FBF8F2] text-right font-medium break-all">{{ field.1 }}</span>
                     </div>
                     {% endfor %}
                 </div>
                 {% else %}
-                <div class="text-[14px] text-[#686E90] italic">No fields extracted for this page.</div>
+                <div class="text-[14px] text-[#7A837B] italic">No fields extracted for this page.</div>
                 {% endif %}
             </div>
             {% endfor %}
         </div>
         {% else %}
         <div class="text-center py-12">
-            <p class="text-[15px] text-[#686E90]">No data available for this document.</p>
+            <p class="text-[15px] text-[#7A837B]">No data available for this document.</p>
         </div>
         {% endif %}
 
-        <p class="text-[12px] text-[#686E90] text-center mt-6">
+        <p class="text-[12px] text-[#7A837B] text-center mt-6">
             This is a shared, read-only view. The document owner can revoke this link at any time. Identifier masking is a convenience, not a guarantee that the remaining information is non-sensitive.
         </p>
     </div>

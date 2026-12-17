@@ -3,7 +3,7 @@
 <div class="max-w-4xl mx-auto px-4 py-8">
   <div class="bg-white dark:bg-gray-800 rounded-2xl shadow-lg p-6 md:p-8">
     <h2 class="text-2xl font-bold mb-2 text-gray-800 dark:text-white">
-      🔍 Search Results for "<span class="text-indigo-600 dark:text-indigo-400"
+      🔍 Search Results for "<span class="text-plum-600 dark:text-plum-400"
         >{{ query }}</span
       >"
     </h2>
@@ -30,7 +30,7 @@
             <h3 class="text-lg font-semibold text-gray-800 dark:text-white">
               <a
                 href="{% url 'core:document_detail' result.document.id %}"
-                class="hover:underline text-indigo-600 dark:text-indigo-400"
+                class="hover:underline text-plum-600 dark:text-plum-400"
               >
                 {{ result.document.get_doc_type_display }}
               </a>
@@ -104,7 +104,7 @@
         <div class="mt-3 text-right">
           <a
             href="{% url 'core:document_detail' result.document.id %}"
-            class="text-sm text-indigo-600 dark:text-indigo-400 hover:underline"
+            class="text-sm text-plum-600 dark:text-plum-400 hover:underline"
           >
             View Document →
           </a>
@@ -139,7 +139,7 @@
     <div class="mt-6">
       <a
         href="{% url 'core:index' %}"
-        class="inline-flex items-center gap-2 text-indigo-600 dark:text-indigo-400 hover:underline font-medium"
+        class="inline-flex items-center gap-2 text-plum-600 dark:text-plum-400 hover:underline font-medium"
       >
         ← Back to Chat
       </a>
